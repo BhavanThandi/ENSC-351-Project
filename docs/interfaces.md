@@ -1,0 +1,149 @@
+# Module interfaces
+
+Modules talk only through the structs in `include/interfaces/`, each passed through its own **mailbox** (`include/common/mailbox.h`). This page explains each struct. **Don't change anything in `include/interfaces/` without telling the team**: every module that reads the struct has to be rebuilt and may need changes.
+
+## Conventions
+
+| What | Unit / convention |
+|---|---|
+| Distance | metres (`_m`) |
+| Speed | m/s (`_mps`) |
+| Angles | degrees (`_deg`) |
+| Turn rate | deg/s (`_dps`) |
+| Time | `uint64_t timestamp_ns` from `time_now_ns()` (`CLOCK_MONOTONIC`) |
+| Image positions | normalised 0–1, origin at the **top-left**, x to the right, y down |
+| Person IDs | `int32_t`, real IDs are ≥ 1, `PERSON_ID_NONE` (-1) means nobody |
+| Max people per frame | `MAX_PEOPLE` = 10 |
+
+- Structs that come from a camera frame start with `uint32_t frame`. The others start with `uint64_t timestamp_ns`.
+- **A zeroed struct is always safe.** Enums put the safe choice at 0 (`WEB_MODE_STOP`, `VOICE_CMD_NONE`), and `enable = false` means motors off. A module that hasn't heard anything yet can act on `{ 0 }`.
+- Structs that might cross to the R5F core (`behaviour_to_balance_t`, `balance_to_behaviour_t`) contain no pointers.
+
+## Mailboxes
+
+A mailbox holds only the **newest** value; publishing overwrites it. Readers keep their own `last_seq` bookmark, so any number of threads can read the same mailbox, and `mailbox_read_latest()` tells each one whether something new arrived since it last looked. `main.c` creates one mailbox per interface and passes them to each module's `*_init()`.
+
+There are two kinds of interface:
+
+- **State**: published every loop, even when nothing changed. A missing update means the sender is stuck or dead. Check the age with the `timestamp_ns` that `mailbox_read_latest()` returns.
+- **Event**: published only when something happens (a click, a voice command, a re-ID result). Act on it when `mailbox_read_latest()` returns `true`. Because only the newest value is kept, two events very close together can merge into one; that is fine for these three.
+
+## The interfaces
+
+| Header | From → To | Kind | Fake rate |
+|---|---|---|---|
+| `vision_to_behaviour.h` | Vision → Behaviour | state | 30 Hz |
+| `behaviour_to_balance.h` | Behaviour → Balance | state | 50 Hz |
+| `balance_to_behaviour.h` | Balance → Behaviour | state | 100 Hz |
+| `vision_to_web.h` | Vision → Web | state | 30 Hz |
+| `web_to_vision.h` | Web → Vision | event | click every 4 s |
+| `vision_to_reid.h` | Vision → Re-ID | state | 30 Hz |
+| `reid_to_vision.h` | Re-ID → Vision | event | 1 per second |
+| `web_to_behaviour.h` | Web → Behaviour | state | 2 Hz |
+| `voice_to_behaviour.h` | Voice → Behaviour | event | every 5 s |
+| `controller_to_behaviour.h` | BT controller → Behaviour | state | 50 Hz |
+
+### `vision_to_behaviour_t` (Vision → Behaviour)
+
+Where the locked target is and how far away.
+
+| Field | Meaning |
+|---|---|
+| `frame` | camera frame number |
+| `target_id` | locked target's ID, or `PERSON_ID_NONE` |
+| `target_detected` | target visible in this frame (`false` = lost) |
+| `offset_x` | centre of the target's box: -1 left edge, 0 centre, +1 right edge |
+| `offset_y` | -1 bottom edge, 0 centre, +1 top edge. Positive means the target is above centre, so pitch the camera **up**. Note this is the opposite direction from image y. |
+| `distance_m` | estimated distance (m) |
+
+The offsets and distance only mean something when `target_detected` is true. Behaviour keeps its own history of past positions for the last-known-path search.
+
+### `behaviour_to_balance_t` (Behaviour → Balance)
+
+| Field | Meaning |
+|---|---|
+| `timestamp_ns` | when the command was made |
+| `forward_speed_mps` | + forward |
+| `turn_rate_dps` | + turn left (counter-clockwise from above) |
+| `camera_pitch_deg` | camera angle **relative to the ground**, + up. Balance subtracts the body tilt so the view stays steady. |
+| `enable` | `false` = motors off. To stop but keep balancing, send `enable = true` with zero speed. |
+
+Balance should treat a stale command (old `timestamp_ns`) as `enable = false`.
+
+### `balance_to_behaviour_t` (Balance → Behaviour)
+
+| Field | Meaning |
+|---|---|
+| `timestamp_ns` | when measured |
+| `tilt_deg` | body tilt from vertical, + leaning forward |
+| `left_wheel_mps`, `right_wheel_mps` | wheel ground speeds, + forward |
+| `fallen` | tilted past recovery; Balance has cut the motors |
+
+### `vision_to_web_t` (Vision → Web)
+
+`frame`, `target_id`, and `count` boxes in `boxes[]`. Each `person_box_t` is `id, x, y, w, h` with `(x, y)` the top-left corner, all normalised 0–1.
+
+### `web_to_vision_t` (Web → Vision)
+
+The user clicked a person: `frame` is the frame number the browser was **showing** at the time, and `person_id` is the ID of the box they clicked. The stream lags the camera, so **Web** does the matching: it keeps the last second or two of `vision_to_web_t` boxes and checks the click against the boxes of the frame on screen, not the newest one. Clicks on empty space are dropped and never published. Vision makes `person_id` the target, or ignores it if that person has gone.
+
+### `vision_to_reid_t` (Vision → Re-ID)
+
+`frame`, `target_id`, and `count` entries in `people[]`, each a box plus an `image_crop_t`:
+
+| Field | Meaning |
+|---|---|
+| `pixels` | RGB888 (3 bytes/pixel, R first), row by row; `NULL` = no crop |
+| `width`, `height` | in pixels |
+| `stride` | bytes from one row to the next (≥ `width * 3`) |
+
+**Who owns the crop memory:** Vision does. The mailbox copies the pointer, not the pixels. Vision keeps crops in a ring of `VISION_REID_CROP_LIFETIME_FRAMES` (8) frames, so frame N's pixels stay valid until Vision publishes frame N + 8. Re-ID must copy what it needs (or finish with it) before then, and must never free or write to the pixels. The fake keeps its crops for the whole run.
+
+### `reid_to_vision_t` (Re-ID → Vision)
+
+One comparison result: `frame`, `person_id` (the detection compared), `target_id` (whose signature it was compared against), `confidence` 0–1, and `is_match` (passed Re-ID's threshold). If `is_match`, Vision gives `person_id` the target's ID.
+
+### `web_to_behaviour_t` (Web → Behaviour)
+
+`mode` (`WEB_MODE_STOP` = 0, `WEB_MODE_FOLLOW`, `WEB_MODE_MANUAL`), `set_distance_m` (following distance), `person_height_m` (for the distance estimate). Published regularly so it doubles as a "webpage still connected" heartbeat.
+
+### `voice_to_behaviour_t` (Voice → Behaviour)
+
+`command` (`VOICE_CMD_NONE` = 0, `FOLLOW`, `STAY`, `STOP`) and `confidence` 0–1. Behaviour decides what to accept: `STOP` always, the others only above a threshold and not while the motors are loud.
+
+### `controller_to_behaviour_t` (BT controller → Behaviour)
+
+| Field | Meaning |
+|---|---|
+| `timestamp_ns` | time of the latest controller input |
+| `connected` | controller paired and connected |
+| `left_x`, `left_y`, `right_x`, `right_y` | sticks -1..1; x + right, y + **forward/up** |
+| `buttons` | `CTRL_BTN_*` bitmask, 1 = pressed |
+
+The controller always overrides following. Behaviour stops the robot if `connected` is false or `timestamp_ns` gets too old. The controller code lives in `src/behaviour/controller.c`.
+
+## Browser ↔ robot messages (proposal, owner: Joban)
+
+JSON over a WebSocket. These mirror the C structs; adjust as the web module takes shape.
+
+```json
+{ "type": "boxes", "frame": 1234, "target_id": 1,
+  "boxes": [ { "id": 1, "x": 0.41, "y": 0.12, "w": 0.18, "h": 0.70 } ] }
+
+{ "type": "click", "frame": 1228, "x": 0.52, "y": 0.44 }
+
+{ "type": "settings", "mode": "FOLLOW", "set_distance_m": 1.5, "person_height_m": 1.7 }
+
+{ "type": "status", "mode": "FOLLOW", "tilt_deg": 1.2, "distance_m": 2.3, "battery_v": 11.4, "target_id": 1 }
+```
+
+## Fake data
+
+`fake/fake.h` has a generator per interface plus `fake_start(iface, &mailbox)` to publish it from a background thread. All the fake vision data comes from one imaginary scene (`fake/fake_scene.h`) with three people, so boxes, distances, clicks and crops agree. The interesting cases happen on a schedule:
+
+- target lost for 2 s every 15 s
+- a click on someone every 4 s (skipped when the chosen person is out of view)
+- voice command every 5 s (FOLLOW, STAY, FOLLOW, STOP)
+- web mode: FOLLOW 20 s, MANUAL 5 s, STOP 5 s
+- controller silent for 2 s then disconnected for 1 s, every 20 s
+- robot "falls" for 2 s every 60 s
