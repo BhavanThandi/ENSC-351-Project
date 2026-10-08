@@ -1,0 +1,116 @@
+/*
+ * balance_hw_linux.c - the real robot: MPU6050, MDD3A motor driver, Hall
+ * encoders, SG90 camera servo. Pins and buses come from balance_config.h.
+ */
+#include <stdbool.h>
+#include <stdio.h>
+
+#include "balance/balance_config.h"
+#include "balance/hw/balance_hw.h"
+#include "balance/hw/encoder.h"
+#include "balance/hw/mpu6050.h"
+#include "balance/hw/pwm.h"
+
+static mpu6050_t s_imu = { .fd = -1 };
+static pwm_t s_left_a = { .duty_fd = -1 }, s_left_b = { .duty_fd = -1 };
+static pwm_t s_right_a = { .duty_fd = -1 }, s_right_b = { .duty_fd = -1 };
+static pwm_t s_servo = { .duty_fd = -1 };
+static bool s_encoders_open = false;
+
+/*
+ * MDD3A inputs per motor: A = PWM, B = low -> forward; A = low, B = PWM -> backward;
+ * both low -> brake.
+ */
+static void drive_motor(pwm_t *a, pwm_t *b, float cmd)
+{
+    if (cmd >= 0.0f) {
+        pwm_set_duty(b, 0.0f);
+        pwm_set_duty(a, cmd);
+    } else {
+        pwm_set_duty(a, 0.0f);
+        pwm_set_duty(b, -cmd);
+    }
+}
+
+int bhw_init(void)
+{
+    if (mpu6050_open(&s_imu, IMU_I2C_DEVICE, IMU_I2C_ADDR) != 0) {
+        goto fail;
+    }
+
+    if (pwm_open(&s_left_a, MOTOR_LEFT_A_CHIP, MOTOR_LEFT_A_CHANNEL, MOTOR_PWM_FREQ_HZ) != 0 ||
+        pwm_open(&s_left_b, MOTOR_LEFT_B_CHIP, MOTOR_LEFT_B_CHANNEL, MOTOR_PWM_FREQ_HZ) != 0 ||
+        pwm_open(&s_right_a, MOTOR_RIGHT_A_CHIP, MOTOR_RIGHT_A_CHANNEL, MOTOR_PWM_FREQ_HZ) != 0 ||
+        pwm_open(&s_right_b, MOTOR_RIGHT_B_CHIP, MOTOR_RIGHT_B_CHANNEL, MOTOR_PWM_FREQ_HZ) != 0) {
+        goto fail;
+    }
+
+    if (pwm_open(&s_servo, SERVO_PWM_CHIP, SERVO_PWM_CHANNEL, SERVO_PWM_FREQ_HZ) != 0) {
+        goto fail;
+    }
+    bhw_set_servo(0.0f);
+
+    const encoder_pins_t left = { ENCODER_LEFT_CHIP, ENCODER_LEFT_A_LINE, ENCODER_LEFT_B_LINE };
+    const encoder_pins_t right = { ENCODER_RIGHT_CHIP, ENCODER_RIGHT_A_LINE, ENCODER_RIGHT_B_LINE };
+    if (encoders_open(&left, &right) != 0) {
+        goto fail;
+    }
+    s_encoders_open = true;
+    return 0;
+
+fail:
+    fprintf(stderr, "[balance] hardware init failed; check pins/buses in balance_config.h\n");
+    bhw_cleanup();
+    return -1;
+}
+
+int bhw_read_imu(imu_sample_t *out)
+{
+    return mpu6050_read(&s_imu, out->accel_g, out->gyro_dps);
+}
+
+void bhw_read_encoders(int32_t *left, int32_t *right)
+{
+    int32_t l = 0, r = 0;
+    if (s_encoders_open) {
+        encoders_read(&l, &r);
+    }
+    *left = (int32_t)(ENCODER_LEFT_SIGN * (float)l);
+    *right = (int32_t)(ENCODER_RIGHT_SIGN * (float)r);
+}
+
+void bhw_set_motors(float left, float right)
+{
+    drive_motor(&s_left_a, &s_left_b, MOTOR_LEFT_SIGN * left);
+    drive_motor(&s_right_a, &s_right_b, MOTOR_RIGHT_SIGN * right);
+}
+
+void bhw_set_servo(float deg)
+{
+    float us = SERVO_CENTER_US + SERVO_SIGN * deg * SERVO_US_PER_DEG;
+    pwm_set_pulse_ns(&s_servo, (uint32_t)(us * 1000.0f));
+}
+
+void bhw_motors_off(void)
+{
+    /* both inputs low = brake */
+    pwm_set_duty(&s_left_a, 0.0f);
+    pwm_set_duty(&s_left_b, 0.0f);
+    pwm_set_duty(&s_right_a, 0.0f);
+    pwm_set_duty(&s_right_b, 0.0f);
+}
+
+void bhw_cleanup(void)
+{
+    bhw_motors_off();
+    if (s_encoders_open) {
+        encoders_close();
+        s_encoders_open = false;
+    }
+    pwm_close(&s_left_a);
+    pwm_close(&s_left_b);
+    pwm_close(&s_right_a);
+    pwm_close(&s_right_b);
+    pwm_close(&s_servo);
+    mpu6050_close(&s_imu);
+}
