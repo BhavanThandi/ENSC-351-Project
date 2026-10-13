@@ -56,7 +56,7 @@ This builds `build-bby/robot` for ARM64. Tests and `fake_demo` are host-only.
 
 ## Running on the board (NFS)
 
-_Placeholder: fill in once the NFS share is set up._
+Uses the course NFS setup: `~/ensc351/public` on the host is mounted at `/mnt/remote` on the board (board at `192.168.7.2` over USB).
 
 ```sh
 # on the host: copy the program and webpage into the NFS share
