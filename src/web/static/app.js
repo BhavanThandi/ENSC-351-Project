@@ -24,7 +24,8 @@ function connect() {
     startFakeBoxes();
     return;
   }
-  socket = new WebSocket(`ws://${location.host}/ws`);
+
+  socket = new WebSocket(`ws://${location.host}/ws`, "robot-protocol");
   socket.onopen = () => { statusEl.textContent = "connected"; };
   socket.onclose = () => {
     statusEl.textContent = "disconnected, retrying...";
