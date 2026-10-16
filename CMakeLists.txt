@@ -70,6 +70,17 @@ target_link_libraries(robot_balance PUBLIC robot_balance_core robot_balance_hw_$
 add_library(robot_vision STATIC src/vision/vision.c)
 add_library(robot_behaviour STATIC src/behaviour/behaviour.c src/behaviour/controller.c)
 add_library(robot_web STATIC src/web/web.c)
+if(NOT CMAKE_CROSSCOMPILING)
+    find_package(PkgConfig REQUIRED)
+
+    pkg_check_modules(WEBSOCKETS REQUIRED IMPORTED_TARGET libwebsockets)
+    pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c)
+
+    target_link_libraries(robot_web PUBLIC
+        PkgConfig::WEBSOCKETS
+        PkgConfig::JSONC
+    )
+endif()
 add_library(robot_reid STATIC src/reid/reid.c)
 add_library(robot_voice STATIC src/voice/voice.c)
 foreach(module robot_vision robot_behaviour robot_web robot_reid robot_voice)
