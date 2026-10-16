@@ -74,3 +74,43 @@ Without `sudo` it still runs, but prints a warning and the balance loop runs as 
 - Work on a branch per feature, e.g. `vision/detection`, and open a pull request into `main`.
 - Don't change files in `include/interfaces/` without telling the team.
 - Run the host build before pushing. It uses `-Werror`, so warnings fail the build.
+
+
+## GStreamer Hardware-Encoded Test Pattern
+
+The BeagleY-AI was tested using GStreamer to generate and stream a hardware-encoded MJPEG video test pattern.
+
+### Hardware Encoder
+
+The board's e5010 JPEG hardware encoder is available through `/dev/video2` and the GStreamer `v4l2jpegenc` element.
+
+Hardware encoding was verified using GStreamer debug output showing that `v4l2jpegenc` successfully opened the e5010 device.
+
+### Start Streaming on BeagleY-AI
+
+Run:
+
+    gst-launch-1.0 -v videotestsrc is-live=true ! video/x-raw,width=640,height=480,framerate=15/1 ! videoconvert ! video/x-raw,format=NV12 ! v4l2jpegenc ! multipartmux ! tcpserversink host=0.0.0.0 port=5000 sync=false
+
+This starts a continuous hardware-encoded MJPEG test-pattern stream over TCP port 5000.
+
+### Receive Stream on Debian VM
+
+Run:
+
+    gst-launch-1.0 -v tcpclientsrc host=192.168.7.2 port=5000 ! multipartdemux ! jpegdec ! videoconvert ! autovideosink
+
+This receives the video from the BeagleY-AI and displays the moving test pattern in a window.
+
+### Verification
+
+The test was successfully completed on October 16, 2026.
+
+- BeagleY-AI hardware JPEG encoder: e5010 (/dev/video2)
+- Resolution: 640x480
+- Frame rate: 15 FPS
+- Transport: TCP port 5000
+- Receiver: Debian VM over USB Ethernet
+- Result: Live GStreamer test pattern displayed successfully
+
+Note: This demonstrates hardware JPEG/MJPEG encoding, not H.264 encoding. The live video stream is currently separate from the robot control webpage.
