@@ -70,6 +70,15 @@ target_link_libraries(robot_balance PUBLIC robot_balance_core robot_balance_hw_$
 add_library(robot_vision STATIC src/vision/vision.c)
 add_library(robot_behaviour STATIC src/behaviour/behaviour.c src/behaviour/controller.c)
 add_library(robot_web STATIC src/web/web.c)
+find_package(PkgConfig REQUIRED)
+
+pkg_check_modules(WEBSOCKETS REQUIRED IMPORTED_TARGET libwebsockets)
+pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c)
+
+target_link_libraries(robot_web PUBLIC
+    PkgConfig::WEBSOCKETS
+    PkgConfig::JSONC
+)
 add_library(robot_reid STATIC src/reid/reid.c)
 add_library(robot_voice STATIC src/voice/voice.c)
 foreach(module robot_vision robot_behaviour robot_web robot_reid robot_voice)
@@ -120,6 +129,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_fake_data tests/test_fake_data.c)
     target_link_libraries(test_fake_data PRIVATE robot_fake)
     add_test(NAME fake_data COMMAND test_fake_data)
+
+    add_executable(test_web tests/test_web.c)
+    target_link_libraries(test_web PRIVATE robot_web)
+    add_test(NAME web COMMAND test_web)
 
     add_test(NAME fake_demo COMMAND fake_demo 2)
 

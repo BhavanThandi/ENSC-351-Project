@@ -24,8 +24,11 @@ function connect() {
     startFakeBoxes();
     return;
   }
-  socket = new WebSocket(`ws://${location.host}/ws`);
-  socket.onopen = () => { statusEl.textContent = "connected"; };
+  socket = new WebSocket(`ws://${location.host}/ws`, "robot-protocol");
+  socket.onopen = () => {
+    statusEl.textContent = "connected";
+    sendSettings(currentMode);
+  };
   socket.onclose = () => {
     statusEl.textContent = "disconnected, retrying...";
     socket = null;
@@ -103,7 +106,11 @@ for (const button of document.querySelectorAll("#controls button")) {
 }
 document.getElementById("set-distance").addEventListener("change", () => sendSettings(currentMode));
 document.getElementById("person-height").addEventListener("change", () => sendSettings(currentMode));
-
+setInterval(() => {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    sendSettings(currentMode);
+  }
+}, 500);
 // ---- Fake boxes for working without the robot -------------------------------
 
 function startFakeBoxes() {
