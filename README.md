@@ -35,6 +35,12 @@ Balance has its own guide, including hardware bring-up and tuning: [src/balance/
 
 Needs CMake 3.18+ and GCC on Linux (your PC or VM). Builds go in out-of-tree folders, which git ignores.
 
+The Web module also needs libwebsockets, json-c and pkg-config:
+
+```sh
+sudo apt install pkg-config libwebsockets-dev libjson-c-dev   # once, for the host build
+```
+
 ### Host build (your PC)
 
 ```sh
@@ -53,6 +59,8 @@ cmake --build build-bby
 ```
 
 This builds `build-bby/robot` for ARM64. Tests and `fake_demo` are host-only.
+
+The cross build links the board's libwebsockets and json-c, so it needs an ARM64 sysroot containing them (the toolchain file points pkg-config at it, never at the host's x86-64 libraries). The toolchain file uses `-DBBY_SYSROOT=<dir>`, else the `BBY_SYSROOT` environment variable, else `~/arm64-sysroot-trixie` if it exists, else the system's arm64 multiarch packages. Build one by copying the board's `/usr/include` and `/usr/lib` (after `sudo apt install libwebsockets-dev libjson-c-dev` on the board), or build natively on the board with the host instructions above.
 
 ## Running on the board (NFS)
 
