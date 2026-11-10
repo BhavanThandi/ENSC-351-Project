@@ -202,11 +202,28 @@ static const struct lws_protocols web_protocols[] = {
 
 #define WEB_RATE_HZ 30 /* placeholder; matches the camera frame rate */
 
+/*
+ * lws_service() waits until a socket event or lws's next scheduled event, and some
+ * libwebsockets versions ignore its timeout argument (0 can mean "up to 30 s"). A
+ * stalled web loop stops publishing to Behaviour and cannot be shut down, so we
+ * schedule a small repeating lws timer: the wait is then never longer than this.
+ */
+#define WEB_WAKE_US 5000
+
 #define WEB_DEFAULT_DISTANCE_M 1.5f
 #define WEB_DEFAULT_PERSON_HEIGHT_M 1.7f
 
 static web_io_t s_io;
 static module_thread_t s_thread;
+
+static lws_sorted_usec_list_t s_wake_sul;
+
+static void wake_cb(lws_sorted_usec_list_t *sul)
+{
+    if (web_context != NULL) {
+        lws_sul_schedule(web_context, 0, sul, wake_cb, WEB_WAKE_US);
+    }
+}
 
 static void *web_loop(void *arg)
 {
@@ -274,6 +291,8 @@ int web_init(const web_io_t *io)
         fprintf(stderr, "[web] Failed to create WebSocket server\n");
         return -1;
     }
+
+    lws_sul_schedule(web_context, 0, &s_wake_sul, wake_cb, WEB_WAKE_US);
 
     printf("[web] Server initialized on port %d\n", WEB_PORT);
     return 0;
