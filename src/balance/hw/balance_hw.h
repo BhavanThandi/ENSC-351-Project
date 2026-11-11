@@ -23,6 +23,23 @@ typedef struct {
 /* Open every device. Returns 0 on success, -1 on failure (with a message on stderr). */
 int bhw_init(void);
 
+/* Parts for bhw_open_parts(). */
+#define BHW_IMU      (1u << 0)
+#define BHW_MOTORS   (1u << 1)
+#define BHW_SERVO    (1u << 2)
+#define BHW_ENCODERS (1u << 3)
+#define BHW_ALL      (BHW_IMU | BHW_MOTORS | BHW_SERVO | BHW_ENCODERS)
+
+/*
+ * Open only some devices (balance_hwcheck uses this so one wrong pin number
+ * doesn't block checking the other parts). Each part is tried on its own and
+ * parts already open are left alone. Returns the parts that FAILED (0 = all
+ * opened), with a message on stderr naming the balance_config.h values to
+ * check. Close with bhw_cleanup(). Calls that use a part that isn't open do
+ * nothing (encoders read as 0).
+ */
+unsigned bhw_open_parts(unsigned parts);
+
 /* Read the IMU. Returns 0 on success, -1 on a failed read. */
 int bhw_read_imu(imu_sample_t *out);
 

@@ -32,36 +32,97 @@ static void drive_motor(pwm_t *a, pwm_t *b, float cmd)
     }
 }
 
-int bhw_init(void)
+/* Open one PWM output unless it's already open. */
+static int open_pwm(pwm_t *pwm, int chip, int channel, uint32_t freq_hz)
 {
+    return pwm->duty_fd >= 0 ? 0 : pwm_open(pwm, chip, channel, freq_hz);
+}
+
+static int open_imu(void)
+{
+    if (s_imu.fd >= 0) {
+        return 0;
+    }
     if (mpu6050_open(&s_imu, IMU_I2C_DEVICE, IMU_I2C_ADDR) != 0) {
-        goto fail;
+        fprintf(stderr, "[balance] IMU not opened: check IMU_I2C_DEVICE (%s) and IMU_I2C_ADDR (0x%02x); "
+                        "`sudo i2cdetect -y -r 1` should show it\n",
+                IMU_I2C_DEVICE, (unsigned)IMU_I2C_ADDR);
+        return -1;
     }
+    return 0;
+}
 
-    if (pwm_open(&s_left_a, MOTOR_LEFT_A_CHIP, MOTOR_LEFT_A_CHANNEL, MOTOR_PWM_FREQ_HZ) != 0 ||
-        pwm_open(&s_left_b, MOTOR_LEFT_B_CHIP, MOTOR_LEFT_B_CHANNEL, MOTOR_PWM_FREQ_HZ) != 0 ||
-        pwm_open(&s_right_a, MOTOR_RIGHT_A_CHIP, MOTOR_RIGHT_A_CHANNEL, MOTOR_PWM_FREQ_HZ) != 0 ||
-        pwm_open(&s_right_b, MOTOR_RIGHT_B_CHIP, MOTOR_RIGHT_B_CHANNEL, MOTOR_PWM_FREQ_HZ) != 0) {
-        goto fail;
+static int open_motors(void)
+{
+    /* Try all four so every bad channel gets reported. pwm_open starts each at 0 duty. */
+    int bad = 0;
+    bad |= open_pwm(&s_left_a, MOTOR_LEFT_A_CHIP, MOTOR_LEFT_A_CHANNEL, MOTOR_PWM_FREQ_HZ);
+    bad |= open_pwm(&s_left_b, MOTOR_LEFT_B_CHIP, MOTOR_LEFT_B_CHANNEL, MOTOR_PWM_FREQ_HZ);
+    bad |= open_pwm(&s_right_a, MOTOR_RIGHT_A_CHIP, MOTOR_RIGHT_A_CHANNEL, MOTOR_PWM_FREQ_HZ);
+    bad |= open_pwm(&s_right_b, MOTOR_RIGHT_B_CHIP, MOTOR_RIGHT_B_CHANNEL, MOTOR_PWM_FREQ_HZ);
+    if (bad != 0) {
+        fprintf(stderr, "[balance] motors not opened: check MOTOR_*_CHIP/CHANNEL and that the PWM "
+                        "overlays are loaded (`ls /sys/class/pwm`)\n");
+        return -1;
     }
+    return 0;
+}
 
+static int open_servo(void)
+{
+    if (s_servo.duty_fd >= 0) {
+        return 0;
+    }
     if (pwm_open(&s_servo, SERVO_PWM_CHIP, SERVO_PWM_CHANNEL, SERVO_PWM_FREQ_HZ) != 0) {
-        goto fail;
+        fprintf(stderr, "[balance] servo not opened: check SERVO_PWM_CHIP/CHANNEL and its PWM overlay\n");
+        return -1;
     }
     bhw_set_servo(0.0f);
+    return 0;
+}
 
+static int open_encoders(void)
+{
+    if (s_encoders_open) {
+        return 0;
+    }
     const encoder_pins_t left = { ENCODER_LEFT_CHIP, ENCODER_LEFT_A_LINE, ENCODER_LEFT_B_LINE };
     const encoder_pins_t right = { ENCODER_RIGHT_CHIP, ENCODER_RIGHT_A_LINE, ENCODER_RIGHT_B_LINE };
     if (encoders_open(&left, &right) != 0) {
-        goto fail;
+        fprintf(stderr, "[balance] encoders not opened: check ENCODER_*_CHIP/LINE (`gpioinfo`); "
+                        "A and B of one wheel must be on the same chip\n");
+        return -1;
     }
     s_encoders_open = true;
     return 0;
+}
 
-fail:
-    fprintf(stderr, "[balance] hardware init failed; check pins/buses in balance_config.h\n");
-    bhw_cleanup();
-    return -1;
+unsigned bhw_open_parts(unsigned parts)
+{
+    unsigned failed = 0;
+    if ((parts & BHW_IMU) && open_imu() != 0) {
+        failed |= BHW_IMU;
+    }
+    if ((parts & BHW_MOTORS) && open_motors() != 0) {
+        failed |= BHW_MOTORS;
+    }
+    if ((parts & BHW_SERVO) && open_servo() != 0) {
+        failed |= BHW_SERVO;
+    }
+    if ((parts & BHW_ENCODERS) && open_encoders() != 0) {
+        failed |= BHW_ENCODERS;
+    }
+    return failed;
+}
+
+int bhw_init(void)
+{
+    if (bhw_open_parts(BHW_ALL) != 0) {
+        fprintf(stderr, "[balance] hardware init failed; check pins/buses in balance_config.h\n");
+        bhw_cleanup();
+        return -1;
+    }
+    return 0;
 }
 
 int bhw_read_imu(imu_sample_t *out)
