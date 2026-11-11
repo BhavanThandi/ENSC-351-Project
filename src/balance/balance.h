@@ -15,6 +15,7 @@
 #ifndef BALANCE_BALANCE_H
 #define BALANCE_BALANCE_H
 
+#include "balance/balance_control.h"
 #include "common/mailbox.h"
 
 typedef struct {
@@ -24,6 +25,10 @@ typedef struct {
 
 /* Store the mailboxes and set up hardware. Returns 0 on success, -1 on failure. */
 int balance_init(const balance_io_t *io);
+
+/* Use these gains instead of the balance_config.h defaults (for tuning; see
+ * balance_demo). Call after balance_init() and before balance_start(). */
+void balance_set_gains(const balance_gains_t *gains);
 
 /* Spawn the balance thread. Returns 0 on success, -1 on failure. */
 int balance_start(void);

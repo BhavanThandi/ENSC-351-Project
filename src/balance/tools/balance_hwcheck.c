@@ -8,6 +8,8 @@
  *   balance_hwcheck motor right -0.2
  *   balance_hwcheck servo 20         move the camera servo to an angle
  *
+ * Each check opens only the hardware it needs, so it works before every pin
+ * in balance_config.h is right.
  * What to look for is in src/balance/README.md ("Bring-up checklist").
  * Ctrl+C stops the streaming commands.
  */
@@ -125,32 +127,55 @@ int main(int argc, char **argv)
         return usage();
     }
 
+    /* Open only what this check needs, so a wrong pin for one part doesn't block
+     * checking the others. `want` parts are nice to have: the motor check reports
+     * encoder changes if it can, and every check opens the motors (which starts
+     * them at 0 duty) so a duty left on by a crashed run gets cleared. */
+    unsigned need, want = BHW_MOTORS;
+    if (strcmp(argv[1], "imu") == 0) {
+        need = BHW_IMU;
+    } else if (strcmp(argv[1], "enc") == 0) {
+        need = BHW_ENCODERS;
+    } else if (strcmp(argv[1], "motor") == 0 && argc == 4) {
+        need = BHW_MOTORS;
+        want |= BHW_ENCODERS;
+    } else if (strcmp(argv[1], "servo") == 0 && argc == 3) {
+        need = BHW_SERVO;
+    } else {
+        return usage();
+    }
+
     struct sigaction sa = { 0 };
     sa.sa_handler = on_signal;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, NULL);
 
-    if (bhw_init() != 0) {
+    unsigned failed = bhw_open_parts(need | want);
+    if (failed & need) {
+        bhw_cleanup();
         return 1;
+    }
+    if (failed & BHW_MOTORS) {
+        printf("(Motors not opened; that's fine for this check.)\n");
+    }
+    if ((failed & BHW_ENCODERS) && (want & BHW_ENCODERS)) {
+        printf("(Encoders not opened, so encoder changes will read 0.)\n");
     }
     bhw_motors_off();
 
-    int rc = 0;
     if (strcmp(argv[1], "imu") == 0) {
         check_imu();
     } else if (strcmp(argv[1], "enc") == 0) {
         check_encoders();
-    } else if (strcmp(argv[1], "motor") == 0 && argc == 4) {
+    } else if (strcmp(argv[1], "motor") == 0) {
         check_motor(argv[2], (float)atof(argv[3]));
-    } else if (strcmp(argv[1], "servo") == 0 && argc == 3) {
+    } else {
         float deg = (float)atof(argv[2]);
         printf("Servo to %+.1f deg (+ should tilt the camera UP, else flip SERVO_SIGN)\n", deg);
         bhw_set_servo(deg);
         time_sleep_ms(1000);
-    } else {
-        rc = usage();
     }
 
     bhw_cleanup();
-    return rc;
+    return 0;
 }
