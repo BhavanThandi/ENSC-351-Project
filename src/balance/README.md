@@ -62,6 +62,16 @@ The gains in `balance_config.h` came from a sweep against the simulated robot, c
 4. Bring `SPEED_KP` back up until it stops drifting away; add `SPEED_KI` to hold position.
 5. Fast small shaking usually means too much `ANGLE_KD` or gear backlash; slow big swaying means too much `SPEED_KP`.
 
+You don't need to rebuild for each change: pass gains on the `balance_demo` command line, and it prints the gains it's using at startup. For step 1:
+
+```sh
+sudo ./balance_demo 0 hold speed_kp=0 speed_ki=0 angle_kp=0.3
+```
+
+The names are `angle_kp angle_ki angle_kd speed_kp speed_ki turn_kp alpha`. When it balances well, copy the values into `balance_config.h`.
+
+Each `balance_hwcheck` check opens only the hardware it needs, so you can check the IMU before the PWM and encoder pins in `balance_config.h` are right.
+
 Change one gain at a time. On exit the loop prints `ticks, overruns, IMU errors, longest tick`: overruns should be near zero when running as root.
 
 ## Running

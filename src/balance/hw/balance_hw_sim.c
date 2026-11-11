@@ -27,6 +27,12 @@ int bhw_init(void)
     return 0;
 }
 
+unsigned bhw_open_parts(unsigned parts)
+{
+    /* The simulated robot has no separate devices, so open all of it. */
+    return bhw_init() == 0 ? 0u : parts;
+}
+
 int bhw_read_imu(imu_sample_t *out)
 {
     uint64_t now = time_now_ns();
