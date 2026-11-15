@@ -67,7 +67,10 @@ message(STATUS "Balance hardware backend: ${BALANCE_HW}")
 # ---- Modules (one library each, so test programs can pick and choose) ----------
 add_library(robot_balance STATIC src/balance/balance.c)
 target_link_libraries(robot_balance PUBLIC robot_balance_core robot_balance_hw_${BALANCE_HW})
-add_library(robot_vision STATIC src/vision/vision.c)
+add_library(robot_vision STATIC
+    src/vision/vision.c
+    src/vision/tracker.c
+    src/vision/geometry.c)
 add_library(robot_behaviour STATIC src/behaviour/behaviour.c src/behaviour/controller.c)
 add_library(robot_web STATIC src/web/web.c)
 find_package(PkgConfig REQUIRED)
@@ -125,6 +128,14 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_mailbox tests/test_mailbox.c)
     target_link_libraries(test_mailbox PRIVATE robot_common)
     add_test(NAME mailbox COMMAND test_mailbox)
+
+    add_executable(test_vision_tracker tests/test_vision_tracker.c)
+    target_link_libraries(test_vision_tracker PRIVATE robot_vision)
+    add_test(NAME vision_tracker COMMAND test_vision_tracker)
+
+    add_executable(test_vision_geometry tests/test_vision_geometry.c)
+    target_link_libraries(test_vision_geometry PRIVATE robot_vision)
+    add_test(NAME vision_geometry COMMAND test_vision_geometry)
 
     add_executable(test_fake_data tests/test_fake_data.c)
     target_link_libraries(test_fake_data PRIVATE robot_fake)
