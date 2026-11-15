@@ -1,152 +1,124 @@
-# BeagleY-AI C Colour-Histogram Tracker
+# ENSC 351 Project: Self-Balancing Person-Following Robot
 
-This project ports the **recorded-video colour histogram tracker to BeagleY-AI** (TI AM67A, 64-bit Arm Linux). **Tracking is written in ISO C11** (`hist_tracker.c`). FFmpeg handles decoding/resizing and MP4 encoding; there is **no Python and no C++**.
+A two-wheeled self-balancing robot on the BeagleY-AI that detects people with the board's AI accelerator, locks onto one, and follows them at a set distance, re-identifying and searching for them if they're lost. A webpage shows a live stream with detection boxes and click-to-switch targeting, while a Bluetooth controller and voice commands give manual and hands-free control.
 
-Run it headlessly over SSH (no desktop/monitor required). The default processing size is **320x240 at 12 FPS** to reduce ARM CPU use. The video aspect ratio is preserved with black letterboxing.
+## Team
 
-## 1. Transfer files from your laptop
+| Role | Owner | Code |
+|---|---|---|
+| Balance and Motors | Bhavan | `src/balance/` |
+| Vision | Ishaan | `src/vision/` |
+| Behaviour and Safety (incl. Bluetooth controller) | Albert | `src/behaviour/` |
+| Web and Streaming (incl. click-to-switch matching) | Joban | `src/web/` |
+| Re-identification and Voice commands | Noah | `src/reid/`, `src/voice/` |
 
-- On your laptop, extract this ZIP. Copy the **contents of the folder** to your BeagleY-AI by any method you already use (scp, USB stick, NFS).
-- If you already mount an NFS share on the board, put the files in a new directory within that share, without modifying your existing reaction-timer project.
-- Example **from the laptop** in a terminal (replace IP and username with your board's actual details):
+## Layout
 
-  ```sh
-  scp -r beagley_ai_colour_tracker YOUR_USERNAME@YOUR_BOARD_IP:~/
-  ```
-
-- Then SSH to your BeagleY-AI and enter the folder:
-
-  ```sh
-  ssh YOUR_USERNAME@YOUR_BOARD_IP
-  cd ~/beagley_ai_colour_tracker
-  ```
-
-If your clip is not in this folder yet, copy it over too, or refer to its absolute path when running the scripts.
-
-## 2. Install dependencies **on the BeagleY-AI** (one time)
-
-```sh
-uname -m                        # should say aarch64
-sudo apt update
-sudo apt install -y build-essential ffmpeg
-make                             # builds ARM64 ./hist_tracker natively
-file hist_tracker                # if 'file' exists, should show ARM aarch64 executable
+```
+include/interfaces/   structs passed between modules (one header per interface)
+include/common/       mailbox, time helpers, thread helper
+src/common/           their implementations
+src/<module>/         each module: <module>.h (public API) and <module>.c
+src/web/static/       webpage (index.html, app.js)
+src/app/main.c        creates the mailboxes, starts every module, handles Ctrl+C
+fake/                 fake data for every interface
+tests/                host-only tests and fake_demo
+cmake/                cross-compile toolchain file
+docs/interfaces.md    what every struct field means
 ```
 
-Your board needs enough free space for the input/output video and working FFmpeg processes. If `apt` fails, first check networking and that the system date/time are correct. `file` is optional; if missing, `sudo apt install file`.
+Every module has `<module>_init(io)`, `<module>_start()`, `<module>_stop()` and `<module>_cleanup()`. Modules only talk through mailboxes (see [docs/interfaces.md](docs/interfaces.md)). Search for `TODO(<your name>)` to find your work.
 
-**Important:** Do NOT copy an already compiled x86_64 executable from a Windows/Linux laptop and expect it to run on the BeagleY-AI. Copy `.c`, `.sh`, and `Makefile` and compile on the board.
+Balance has its own guide, including hardware bring-up and tuning: [src/balance/README.md](src/balance/README.md). On the host build it runs on a simulated robot (`-DBALANCE_HW=sim`); the cross build uses the real hardware (`linux`).
 
-## 3. Create a first-frame preview
+## Building
 
-```sh
-bash preview.sh demo_input.mp4 reference_grid.png
-```
+Needs CMake 3.18+ and GCC on Linux (your PC or VM). Builds go in out-of-tree folders, which git ignores.
 
-This produces a **320x240** image overlaid with a 20-pixel grid. If working headlessly, copy the preview to your laptop (run on laptop):
+The Web module also needs libwebsockets, json-c and pkg-config:
 
 ```sh
-scp YOUR_USERNAME@YOUR_BOARD_IP:~/beagley_ai_colour_tracker/reference_grid.png .
+sudo apt install pkg-config libwebsockets-dev libjson-c-dev   # once, for the host build
 ```
 
-Inspect the target in the **preview**, and write down its first-frame bounding box:
-
-- `X`: left edge
-- `Y`: top edge
-- `BOX_W`: width
-- `BOX_H`: height
-
-Do **not** use coordinates from the full-resolution input video. The processing script scales/pads the input to 320x240, so coordinates must match the preview.
-
-## 4. Run the demo and your own recorded video
-
-The included demo clip contains a red moving object. With the default 320x240 padded frame, its reference box is approximately **X=55 Y=85 W=48 H=48**.
+### Host build (your PC)
 
 ```sh
-bash run_video.sh demo_input.mp4 result_demo.mp4 55 85 48 48
+cmake -S . -B build-host
+cmake --build build-host
+(cd build-host && ctest --output-on-failure)      # mailbox + fake data tests
+./build-host/fake_demo                            # real Behaviour + fake everything else, 10 s
 ```
 
-For your video:
+### Cross build (BeagleY-AI)
 
 ```sh
-bash preview.sh my_clip.mp4 reference_grid.png
-bash run_video.sh my_clip.mp4 tracked_clip.mp4 100 80 45 45
+sudo apt install gcc-aarch64-linux-gnu            # once
+cmake -S . -B build-bby -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake
+cmake --build build-bby
 ```
 
-Replace the example rectangle with coordinates from `reference_grid.png`.
+This builds `build-bby/robot` for ARM64. Tests and `fake_demo` are host-only.
 
-Optional controls:
+The cross build links the board's libwebsockets and json-c, so it needs an ARM64 sysroot containing them (the toolchain file points pkg-config at it, never at the host's x86-64 libraries). The toolchain file uses `-DBBY_SYSROOT=<dir>`, else the `BBY_SYSROOT` environment variable, else `~/arm64-sysroot-trixie` if it exists, else the system's arm64 multiarch packages. Build one by copying the board's `/usr/include` and `/usr/lib` (after `sudo apt install libwebsockets-dev libjson-c-dev` on the board), or build natively on the board with the host instructions above.
+
+## Running on the board (NFS)
+
+Uses the course NFS setup: `~/ensc351/public` on the host is mounted at `/mnt/remote` on the board (board at `192.168.7.2` over USB).
 
 ```sh
-bash run_video.sh my_clip.mp4 tracked_clip.mp4 100 80 45 45 70 0.65
+# on the host: copy the program and webpage into the NFS share
+cmake --install build-bby --prefix ~/ensc351/public/robot
+
+# on the board
+cd /mnt/remote/robot
+sudo ./robot          # sudo so the balance thread can use SCHED_FIFO
 ```
 
-The final two numbers are `SEARCH_RADIUS` in pixels (default 60 in the BeagleY-AI video launcher; 120 if running the C executable directly) and `MIN_SCORE` from 0 to 1 (default 0.72). A larger radius handles faster movement at greater CPU cost. A lower confidence threshold is less strict but may match the wrong object.
+Without `sudo` it still runs, but prints a warning and the balance loop runs as a normal thread.
 
-Copy the result back to your laptop for viewing:
+## Team conventions
 
-```sh
-scp YOUR_USERNAME@YOUR_BOARD_IP:~/beagley_ai_colour_tracker/tracked_clip.mp4 .
-```
+- Work on a branch per feature, e.g. `vision/detection`, and open a pull request into `main`.
+- Don't change files in `include/interfaces/` without telling the team.
+- Run the host build before pushing. It uses `-Werror`, so warnings fail the build.
 
-Tracking status and bounding-box coordinates print to the terminal; results are written as MP4 video with green boxes for matches and red boxes for lost targets. Output video has no audio.
 
-## Quick hardware smoke test
+## GStreamer Hardware-Encoded Test Pattern
 
-After installation on the BeagleY-AI, run:
+The BeagleY-AI was tested using GStreamer to generate and stream a hardware-encoded MJPEG video test pattern.
 
-```sh
-bash test.sh
-```
+### Hardware Encoder
 
-It will compile the C program, create the reference preview, track the included sample clip, and print the encoded output's codec and dimensions. This is the quickest way to verify your **own board** can run the pipeline.
+The board's e5010 JPEG hardware encoder is available through `/dev/video2` and the GStreamer `v4l2jpegenc` element.
 
-## 5. Optional USB webcam capture (V4L2 / UVC)
+Hardware encoding was verified using GStreamer debug output showing that `v4l2jpegenc` successfully opened the e5010 device.
 
-Recorded videos are the primary, supported use. A compatible **USB webcam** may also work after you identify its capture node. The following path is an **example only**; it may not be `/dev/video0` on your board.
+### Start Streaming on BeagleY-AI
 
-```sh
-sudo apt install -y v4l-utils
-v4l2-ctl --list-devices
-v4l2-ctl -d /dev/video0 --list-formats-ext
-bash preview_usb.sh /dev/video0 usb_reference_grid.png
-bash run_usb.sh /dev/video0 usb_result.mp4 100 80 40 40 15
-```
+Run:
 
-The last command captures/annotates approximately **15 seconds** from the camera. Aim the camera so the target is in the reference rectangle when capture starts. The USB scripts default to 640x480 at 15 FPS camera input. Your camera may support different modes; override them as follows:
+    gst-launch-1.0 -v videotestsrc is-live=true ! video/x-raw,width=640,height=480,framerate=15/1 ! videoconvert ! video/x-raw,format=NV12 ! v4l2jpegenc ! multipartmux ! tcpserversink host=0.0.0.0 port=5000 sync=false
 
-```sh
-CAMERA_SIZE=1280x720 CAMERA_FPS=15 bash preview_usb.sh /dev/video0 usb_reference_grid.png
-```
+This starts a continuous hardware-encoded MJPEG test-pattern stream over TCP port 5000.
 
-**CSI IMX219 cameras are different:** their raw Bayer frames require BeagleY-AI's TI ISP (typically a GStreamer `tiovxisp` pipeline and the correct device-tree overlay). Do not assume these USB scripts work with CSI cameras. Consult the official BeagleBoard camera docs to set up CSI separately.
+### Receive Stream on Debian VM
 
-## 6. Speed adjustments
+Run:
 
-Start with default 320x240 at 12 FPS. For faster processing, lower FPS:
+    gst-launch-1.0 -v tcpclientsrc host=192.168.7.2 port=5000 ! multipartdemux ! jpegdec ! videoconvert ! autovideosink
 
-```sh
-TRACK_FPS=8 bash run_video.sh my_clip.mp4 tracked_clip.mp4 100 80 45 45 50
-```
+This receives the video from the BeagleY-AI and displays the moving test pattern in a window.
 
-For larger objects/more detail, optionally raise resolution **for both preview and tracking**:
+### Verification
 
-```sh
-TRACK_WIDTH=480 TRACK_HEIGHT=360 bash preview.sh my_clip.mp4 ref480.png
-TRACK_WIDTH=480 TRACK_HEIGHT=360 bash run_video.sh my_clip.mp4 tracked480.mp4 150 120 70 70 90
-```
+The test was successfully completed on October 16, 2026.
 
-Tracking uses the Arm Cortex-A CPU, **not the BeagleY-AI's AI accelerator**. Video throughput depends on source codec, resolution, and active board load. The code was tested on a desktop Linux host, but has **not been physically tested on your BeagleY-AI** yet.
+- BeagleY-AI hardware JPEG encoder: e5010 (/dev/video2)
+- Resolution: 640x480
+- Frame rate: 15 FPS
+- Transport: TCP port 5000
+- Receiver: Debian VM over USB Ethernet
+- Result: Live GStreamer test pattern displayed successfully
 
-## Files
-
-| File | Role |
-|---|---|
-| `hist_tracker.c` | C11 colour histogram, search and drawing logic |
-| `Makefile` | Compile natively for ARM64 with `make` |
-| `common.sh` | Shared width/height/FPS and video filter |
-| `preview.sh` | First-frame reference image |
-| `run_video.sh` | Headless recorded-video tracking and MP4 output |
-| `preview_usb.sh`, `run_usb.sh` | Optional USB webcam helpers; not CSI |
-| `demo_input.mp4` | Test video, with an initial reference rectangle at 55,85,48,48 after padding |
-| `.gitignore` | Ignore native executable and generated media |
+Note: This demonstrates hardware JPEG/MJPEG encoding, not H.264 encoding. The live video stream is currently separate from the robot control webpage.

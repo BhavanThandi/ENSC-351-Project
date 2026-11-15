@@ -24,7 +24,7 @@ int reid_start(void);
 /* Stop the thread. */
 void reid_stop(void);
 
-/* Release the model. Safe to call even if init failed. */
+/* Reset the module after reid_stop. Safe to call even if init failed. */
 void reid_cleanup(void);
 
 #endif /* REID_REID_H */

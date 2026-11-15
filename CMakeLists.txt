@@ -101,9 +101,11 @@ add_executable(balance_hwcheck src/balance/tools/balance_hwcheck.c)
 target_link_libraries(balance_hwcheck PRIVATE robot_balance_core robot_balance_hw_${BALANCE_HW})
 add_executable(balance_demo src/balance/tools/balance_demo.c)
 target_link_libraries(balance_demo PRIVATE robot_balance robot_fake)
+add_executable(voice_demo src/voice/tools/voice_demo.c)
+target_link_libraries(voice_demo PRIVATE robot_voice)
 
 # `cmake --install <build dir> --prefix <dir>` copies the programs and the webpage there
-install(TARGETS robot balance_hwcheck balance_demo RUNTIME DESTINATION .)
+install(TARGETS robot balance_hwcheck balance_demo voice_demo RUNTIME DESTINATION .)
 install(DIRECTORY src/web/static DESTINATION .)
 
 # ---- Host-only demo and tests -------------------------------------------------
