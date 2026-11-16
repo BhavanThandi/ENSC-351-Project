@@ -138,7 +138,9 @@ TRACK_WIDTH=480 TRACK_HEIGHT=360 bash preview.sh my_clip.mp4 ref480.png
 TRACK_WIDTH=480 TRACK_HEIGHT=360 bash run_video.sh my_clip.mp4 tracked480.mp4 150 120 70 70 90
 ```
 
-Tracking runs on the Arm Cortex-A CPU. Video throughput depends on source codec, resolution, and active board load. The smoke test passed on x86-64 Linux. BeagleY-AI throughput remains unmeasured.
+Tracking runs on the Arm Cortex-A CPU. Video throughput depends on source codec, resolution, and active board load. The smoke test passed on x86-64 Linux and on the BeagleY-AI (aarch64).
+
+On the BeagleY-AI, the default test processed 60 frames at 320×240 in 5.068 s (11.8 FPS end to end). This includes preview generation, FFmpeg decoding and encoding, and tracking. The C tracker alone processed the same 60 predecoded RGB frames in 2.012 s (29.8 FPS).
 
 ## Files
 

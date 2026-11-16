@@ -29,6 +29,7 @@
 static balance_io_t s_io;
 static module_thread_t s_thread;
 static bool s_hw_ready = false;
+static balance_gains_t s_gains; /* set before the thread starts; read once by balance_loop */
 
 /* Loop statistics, printed when the module stops. */
 static struct {
@@ -100,7 +101,7 @@ static void *balance_loop(void *arg)
     }
 
     balance_controller_t ctrl;
-    balance_control_init(&ctrl, accel_tilt, NULL);
+    balance_control_init(&ctrl, accel_tilt, &s_gains);
     wheel_speed_t left_speed, right_speed;
     wheel_speed_init(&left_speed, ENCODER_COUNTS_PER_REV, WHEEL_DIAMETER_M, dt);
     wheel_speed_init(&right_speed, ENCODER_COUNTS_PER_REV, WHEEL_DIAMETER_M, dt);
@@ -177,6 +178,7 @@ int balance_init(const balance_io_t *io)
         return -1;
     }
     s_io = *io;
+    s_gains = balance_default_gains();
 
     if (bhw_init() != 0) {
         return -1;
@@ -188,6 +190,13 @@ int balance_init(const balance_io_t *io)
         fprintf(stderr, "[balance] mlockall failed (not root?); timing may be less steady\n");
     }
     return 0;
+}
+
+void balance_set_gains(const balance_gains_t *gains)
+{
+    if (gains != NULL) {
+        s_gains = *gains;
+    }
 }
 
 int balance_start(void)

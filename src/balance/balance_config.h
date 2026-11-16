@@ -22,9 +22,42 @@
 #define BALANCE_SPEED_LOOP_DIV 4   /* outer (speed) loop runs every 4th tick = 50 Hz */
 #define BALANCE_RT_PRIORITY 80     /* SCHED_FIFO priority, 1..99 */
 
+/*
+ * ---- BeagleY-AI header pin map --------------------------------------------------
+ *
+ * Header pin  GPIO    Function          Wire to
+ *   1         3.3V    power             MPU6050 VCC, both encoder VCCs (NOT 5V)
+ *   3         GPIO2   I2C1 SDA          MPU6050 SDA
+ *   5         GPIO3   I2C1 SCL          MPU6050 SCL
+ *  10         GPIO15  EHRPWM0_A         MDD3A M1A  (left motor)
+ *   8         GPIO14  EHRPWM0_B         MDD3A M1B  (left motor)
+ *  31         GPIO6   EHRPWM1_A         MDD3A M2A  (right motor)
+ *  33         GPIO13  EHRPWM1_B         MDD3A M2B  (right motor)
+ *  12         GPIO18  ECAP2 APWM        SG90 signal (servo powered from its own 5V)
+ *  16         GPIO23  input             left encoder A
+ *  18         GPIO24  input             left encoder B
+ *  37         GPIO26  input             right encoder A
+ *  13         GPIO27  input             right encoder B
+ *  23         GPIO11  SPI0 SCLK         MCP3208 CLK  (/dev/spidev0.0)
+ *  19         GPIO10  SPI0 MOSI         MCP3208 DIN
+ *  21         GPIO9   SPI0 MISO         MCP3208 DOUT
+ *  24         GPIO8   SPI0 CE0          MCP3208 CS
+ *   6, 9, ... GND                       MPU6050, MDD3A, encoder, servo and MCP3208 grounds
+ *
+ * Each motor uses the A and B outputs of one ePWM module, which share a period
+ * (both 20 kHz). The servo needs 50 Hz, so it gets its own eCAP output.
+ * spidev0 is bit-banged on GPIO7-11, so it doesn't clash with the PWM pins; don't
+ * load a hardware SPI overlay, which would take over GPIO6/13/14/15/18.
+ *
+ * Enable the PWM pins in /boot/firmware/extlinux/extlinux.conf (one line, then reboot):
+ *   fdtoverlays /overlays/k3-am67a-beagley-ai-pwm-epwm0-gpio15-gpio14.dtbo /overlays/k3-am67a-beagley-ai-pwm-epwm1-gpio6-gpio13.dtbo /overlays/k3-am67a-beagley-ai-pwm-ecap2-gpio18.dtbo
+ * (check the names with `ls /boot/firmware/overlays | grep pwm`; keep any overlays
+ * already on that line.)
+ */
+
 /* ---- HARDWARE: IMU (MPU6050 on I2C) ------------------------------------------ */
 
-// TODO(Bhavan): find the bus with `ls /dev/i2c-*` and `sudo i2cdetect -y -r <n>` (look for 68).
+/* I2C1 on header pins 3/5. Check with `sudo i2cdetect -y -r 1` (look for 68). */
 #define IMU_I2C_DEVICE "/dev/i2c-1"
 #define IMU_I2C_ADDR 0x68 /* 0x69 if the AD0 pin is pulled high */
 
@@ -45,8 +78,11 @@
 
 /* ---- HARDWARE: motors (Cytron MDD3A, two PWM inputs per motor) --------------- */
 
-/* sysfs PWM: /sys/class/pwm/pwmchip<chip>/pwm<channel>
- * TODO(Bhavan): set once the device-tree overlay for the header PWM pins is chosen. */
+/* sysfs PWM: /sys/class/pwm/pwmchip<chip>/pwm<channel>. Channel 0 = A, 1 = B.
+ * The chip numbers depend on probe order. `ls -l /sys/class/pwm/` shows which
+ * pwmchip is which: 23000000.pwm = ePWM0, 23010000.pwm = ePWM1, and the servo is
+ * the remaining eCAP chip (a 231x0000 address, npwm = 1).
+ * TODO(Bhavan): set the three chip numbers from that listing. */
 #define MOTOR_PWM_FREQ_HZ 20000 /* MDD3A accepts up to 20 kHz; above hearing range */
 #define MOTOR_LEFT_A_CHIP 0
 #define MOTOR_LEFT_A_CHANNEL 0
@@ -67,7 +103,9 @@
 
 /* ---- HARDWARE: wheel encoders (Hall A/B, GPIO character device) -------------- */
 
-// TODO(Bhavan): find chip/line numbers with `gpioinfo` (package gpiod).
+/* Left: GPIO23 (A, pin 16), GPIO24 (B, pin 18). Right: GPIO26 (A, pin 37), GPIO27 (B, pin 13).
+ * TODO(Bhavan): `gpiofind GPIO23` (etc.) prints "gpiochipN line" for each; A and B of
+ * one wheel must be on the same chip. */
 #define ENCODER_LEFT_CHIP "/dev/gpiochip0"
 #define ENCODER_LEFT_A_LINE 0
 #define ENCODER_LEFT_B_LINE 1

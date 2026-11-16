@@ -225,7 +225,6 @@ static void usage(const char *program) {
 
 int main(int argc, char **argv) {
     int width, height, radius = 120, frame_idx = 0, lost = 0;
-    int ok;
     double threshold = 0.72;
     size_t bytes;
     unsigned char *frame;
@@ -257,7 +256,7 @@ int main(int argc, char **argv) {
     if (!frame) { perror("malloc"); return 1; }
     sample_step = max_int(1, min_int(box.w, box.h) / 30);
 
-    while ((ok = fread(frame, 1, bytes, stdin) == bytes)) {
+    while (fread(frame, 1, bytes, stdin) == bytes) {
         if (frame_idx == 0) {
             /* Learn the reference histogram BEFORE drawing the first box. */
             make_histogram(frame, width, box, sample_step, &target);
