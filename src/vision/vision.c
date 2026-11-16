@@ -11,6 +11,11 @@
  * Frame source: the real camera, or - if the environment variable
  * VISION_RAW_FILE names a raw recording - that file played in a loop, so the
  * module can be run on a PC without a camera.
+ *
+ * If there's no camera (a PC, or the board before beagle-camera-setup) and no
+ * recording, Vision prints a warning and runs without vision: it keeps
+ * publishing "no target" so the rest of `robot` still starts and runs.
+ * A VISION_RAW_FILE that can't be opened is still an error.
  */
 #include "vision/vision.h"
 
@@ -18,6 +23,7 @@
 #include <stdlib.h>
 
 #include "common/module_thread.h"
+#include "common/time_util.h"
 #include "interfaces/reid_to_vision.h"
 #include "interfaces/vision_to_behaviour.h"
 #include "interfaces/vision_to_reid.h"
@@ -46,6 +52,8 @@
  * On the board: 2.0 takes 264 ms per frame, 4.0 takes 83 ms and finds the tag
  * just as often at 3 m. */
 #define MARKER_DECIMATE 4.0f
+/* How often "no target" is published when running without a camera. */
+#define NO_CAMERA_RATE_HZ 15
 
 static vision_io_t s_io;
 static module_thread_t s_thread;
@@ -77,9 +85,41 @@ static int32_t biggest_box_id(const person_box_t *boxes, int n)
     return boxes[best].id;
 }
 
+/* No camera: publish "nobody there" at the camera's rate so Behaviour, Web and
+ * Re-ID still get regular (state) updates, like the original stub. */
+static void run_without_camera(void)
+{
+    periodic_timer_t timer;
+    periodic_timer_init(&timer, NO_CAMERA_RATE_HZ);
+
+    for (uint32_t frame = 1; module_thread_should_run(&s_thread); frame++) {
+        vision_to_behaviour_t to_behaviour = { 0 };
+        to_behaviour.frame = frame;
+        to_behaviour.target_id = PERSON_ID_NONE;
+        mailbox_publish(s_io.behaviour_out, &to_behaviour);
+
+        vision_to_web_t to_web = { 0 };
+        to_web.frame = frame;
+        to_web.target_id = PERSON_ID_NONE;
+        mailbox_publish(s_io.web_out, &to_web);
+
+        vision_to_reid_t to_reid = { 0 };
+        to_reid.frame = frame;
+        to_reid.target_id = PERSON_ID_NONE;
+        mailbox_publish(s_io.reid_out, &to_reid);
+
+        periodic_timer_wait(&timer);
+    }
+}
+
 static void *vision_loop(void *arg)
 {
     (void)arg;
+
+    if (s_source == NULL) {
+        run_without_camera();
+        return NULL;
+    }
 
     tracker_t tracker;
     tracker_init(&tracker);
@@ -123,7 +163,7 @@ static void *vision_loop(void *arg)
         reid_to_vision_t match;
         if (mailbox_read_latest(s_io.reid_in, &match, &reid_seq, NULL)) {
             /* Re-ID says this person is our target again: give them the target's ID. */
-            if (match.is_match && match.target_id == target_id) {
+            if (match.is_match && target_id != PERSON_ID_NONE && match.target_id == target_id) {
                 tracker_rename(&tracker, match.person_id, target_id);
             }
         }
@@ -201,14 +241,26 @@ int vision_init(const vision_io_t *io)
     const char *recording = getenv("VISION_RAW_FILE");
     if (recording != NULL && recording[0] != '\0') {
         s_source = frame_source_open_file(recording);
+        if (s_source == NULL) {
+            fprintf(stderr, "[vision] init failed: can't play VISION_RAW_FILE=%s\n", recording);
+            vision_cleanup();
+            return -1;
+        }
     } else {
         /* The sensor forgets its exposure/gain after every camera setup. */
         camera_set_exposure_gain(CAMERA_SUBDEV, CAMERA_EXPOSURE, CAMERA_ANALOGUE_GAIN);
         s_source = frame_source_open_camera(CAMERA_DEVICE);
+        if (s_source == NULL) {
+            fprintf(stderr, "[vision] WARNING: no camera at %s; running WITHOUT vision "
+                            "(Behaviour will never see a target). On the board, run "
+                            "beagle-camera-setup; on a PC, set VISION_RAW_FILE to a recording.\n",
+                    CAMERA_DEVICE);
+            return 0;
+        }
     }
     s_detector = marker_create(MARKER_DECIMATE);
     s_gray = malloc(FRAME_BYTES);
-    if (s_source == NULL || s_detector == NULL || s_gray == NULL) {
+    if (s_detector == NULL || s_gray == NULL) {
         fprintf(stderr, "[vision] init failed\n");
         vision_cleanup();
         return -1;

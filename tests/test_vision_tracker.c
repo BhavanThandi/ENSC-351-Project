@@ -97,6 +97,15 @@ int main(void)
     }
     tracker_rename(&t, 77, 5); /* missing track: nothing happens */
     CHECK(!tracker_has_id(&t, 77) && !tracker_has_id(&t, 5));
+    tracker_rename(&t, 1, PERSON_ID_NONE); /* never hand out the "nobody" ID */
+    CHECK(tracker_has_id(&t, 1) && !tracker_has_id(&t, PERSON_ID_NONE));
+    /* A new track must not reuse an ID a rename handed out (9 above): it gets 10. */
+    person_box_t three[3] = {two[0], two[1], mk(0.35f, 0.7f, 0.1f, 0.1f)};
+    int n3 = tracker_update(&t, three, 3, out);
+    CHECK(n3 == 3);
+    for (int i = 0; i < n3; i++) {
+        CHECK(out[i].id == 1 || out[i].id == 9 || out[i].id == 10);
+    }
 
     if (failures == 0) printf("vision tracker: all tests passed\n");
     return failures ? 1 : 0;
