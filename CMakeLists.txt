@@ -71,8 +71,10 @@ add_library(robot_vision STATIC src/vision/vision.c)
 add_library(robot_behaviour STATIC src/behaviour/behaviour.c src/behaviour/controller.c)
 add_library(robot_web STATIC
     src/web/web.c
+    src/web/click_match.c
     src/web/mjpeg_parser.c
-    src/web/video_stream.c)
+    src/web/video_stream.c
+    src/web/web_messages.c)
 find_package(PkgConfig REQUIRED)
 
 pkg_check_modules(WEBSOCKETS REQUIRED IMPORTED_TARGET libwebsockets)
@@ -140,6 +142,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_mjpeg_parser tests/test_mjpeg_parser.c)
     target_link_libraries(test_mjpeg_parser PRIVATE robot_web)
     add_test(NAME mjpeg_parser COMMAND test_mjpeg_parser)
+
+    add_executable(test_click_match tests/test_click_match.c)
+    target_link_libraries(test_click_match PRIVATE robot_web)
+    add_test(NAME click_match COMMAND test_click_match)
 
     add_executable(test_video_stream tests/test_video_stream.c)
     target_link_libraries(test_video_stream PRIVATE robot_web)
