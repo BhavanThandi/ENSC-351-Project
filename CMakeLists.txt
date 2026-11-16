@@ -67,10 +67,42 @@ message(STATUS "Balance hardware backend: ${BALANCE_HW}")
 # ---- Modules (one library each, so test programs can pick and choose) ----------
 add_library(robot_balance STATIC src/balance/balance.c)
 target_link_libraries(robot_balance PUBLIC robot_balance_core robot_balance_hw_${BALANCE_HW})
+# AprilTag marker detector (third-party, BSD 2-Clause; see third_party/apriltag/LICENSE.md).
+# Warnings are switched off for it: -Werror applies to our code, not theirs.
+add_library(robot_apriltag STATIC
+    third_party/apriltag/apriltag.c
+    third_party/apriltag/apriltag_quad_thresh.c
+    third_party/apriltag/tag36h11.c
+    third_party/apriltag/common/g2d.c
+    third_party/apriltag/common/homography.c
+    third_party/apriltag/common/image_u8.c
+    third_party/apriltag/common/image_u8_parallel.c
+    third_party/apriltag/common/image_u8x3.c
+    third_party/apriltag/common/matd.c
+    third_party/apriltag/common/pam.c
+    third_party/apriltag/common/pnm.c
+    third_party/apriltag/common/pthreads_cross.c
+    third_party/apriltag/common/string_util.c
+    third_party/apriltag/common/svd22.c
+    third_party/apriltag/common/time_util.c
+    third_party/apriltag/common/unionfind.c
+    third_party/apriltag/common/workerpool.c
+    third_party/apriltag/common/zarray.c
+    third_party/apriltag/common/zhash.c
+    third_party/apriltag/common/zmaxheap.c)
+set_target_properties(robot_apriltag PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
+target_compile_definitions(robot_apriltag PRIVATE _GNU_SOURCE)
+target_compile_options(robot_apriltag PRIVATE -w)
+target_include_directories(robot_apriltag SYSTEM PUBLIC third_party/apriltag)
+target_link_libraries(robot_apriltag PUBLIC Threads::Threads m)
+
 add_library(robot_vision STATIC
     src/vision/vision.c
     src/vision/tracker.c
-    src/vision/geometry.c)
+    src/vision/geometry.c
+    src/vision/bayer.c
+    src/vision/marker.c)
+target_link_libraries(robot_vision PUBLIC robot_apriltag)
 add_library(robot_behaviour STATIC src/behaviour/behaviour.c src/behaviour/controller.c)
 add_library(robot_web STATIC src/web/web.c)
 find_package(PkgConfig REQUIRED)
@@ -101,6 +133,10 @@ target_include_directories(robot_fake PUBLIC fake)
 target_link_libraries(robot_fake PUBLIC robot_common)
 
 # ---- The robot program --------------------------------------------------------
+# Vision tool: run the marker detector over a raw camera recording.
+add_executable(marker_check src/vision/tools/marker_check.c)
+target_link_libraries(marker_check PRIVATE robot_vision)
+
 add_executable(robot src/app/main.c)
 target_link_libraries(robot PRIVATE
     robot_balance robot_vision robot_behaviour robot_web robot_reid robot_voice)
@@ -136,6 +172,14 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_vision_geometry tests/test_vision_geometry.c)
     target_link_libraries(test_vision_geometry PRIVATE robot_vision)
     add_test(NAME vision_geometry COMMAND test_vision_geometry)
+
+    add_executable(test_vision_bayer tests/test_vision_bayer.c)
+    target_link_libraries(test_vision_bayer PRIVATE robot_vision)
+    add_test(NAME vision_bayer COMMAND test_vision_bayer)
+
+    add_executable(test_vision_marker tests/test_vision_marker.c)
+    target_link_libraries(test_vision_marker PRIVATE robot_vision)
+    add_test(NAME vision_marker COMMAND test_vision_marker)
 
     add_executable(test_fake_data tests/test_fake_data.c)
     target_link_libraries(test_fake_data PRIVATE robot_fake)
