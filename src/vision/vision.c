@@ -35,9 +35,9 @@
 #define CAMERA_ANALOGUE_GAIN 225
 
 /* Camera focal length in pixels at 1080p, for our printed tag. Measured with
- * `marker_check <recording> <distance_m>` (about 1950 at 3.05 m). Re-check with a
+ * `marker_check <recording> <distance_m>` (1520: tape-measured at 2.0 m). Re-check with a
  * tape measure: stand at 2.0 m and vision_demo should print about 2.0 m. */
-#define FOCAL_PX 1950.0f
+#define FOCAL_PX 1520.0f
 /* Smoothing of the distance: 0..1, higher follows changes faster. */
 #define DISTANCE_ALPHA 0.3f
 /* Frames the target may be out of sight before we give up on it (3 s at 15 fps). */
