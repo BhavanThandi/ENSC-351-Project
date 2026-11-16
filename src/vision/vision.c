@@ -1,74 +1,187 @@
 /*
- * vision.c - Vision stub (owner: Ishaan)
+ * vision.c - Vision module (owner: Ishaan)
  *
- * Placeholder loop: reads clicks and re-ID results, publishes "nobody detected".
+ * Pipeline, once per camera frame:
+ *   raw Bayer frame -> grey image -> AprilTag detector -> tracker (stable IDs)
+ *   -> pick the target -> offsets + distance -> publish to Behaviour / Web / Re-ID.
+ *
+ * The person to follow wears a printed AprilTag. (Person detection from the TI
+ * accelerator can later replace the marker detector; everything after it stays.)
+ *
+ * Frame source: the real camera, or - if the environment variable
+ * VISION_RAW_FILE names a raw recording - that file played in a loop, so the
+ * module can be run on a PC without a camera.
  */
 #include "vision/vision.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "common/module_thread.h"
-#include "common/time_util.h"
 #include "interfaces/reid_to_vision.h"
 #include "interfaces/vision_to_behaviour.h"
 #include "interfaces/vision_to_reid.h"
 #include "interfaces/vision_to_web.h"
 #include "interfaces/web_to_vision.h"
+#include "vision/bayer.h"
+#include "vision/frame_source.h"
+#include "vision/geometry.h"
+#include "vision/marker.h"
+#include "vision/tracker.h"
 
-#define VISION_RATE_HZ 30 /* placeholder; really driven by the camera frame rate */
+#define CAMERA_DEVICE "/dev/video-imx219-cam0"
+#define CAMERA_SUBDEV "/dev/v4l-imx219-subdev0"
+#define CAMERA_EXPOSURE 800
+#define CAMERA_ANALOGUE_GAIN 225
+
+/* Camera focal length in pixels at 1080p. PLACEHOLDER: measure it with
+ * `marker_check <recording> <distance_m>` and put the result here. */
+#define FOCAL_PX 1390.0f
+/* Smoothing of the distance: 0..1, higher follows changes faster. */
+#define DISTANCE_ALPHA 0.3f
+/* Frames the target may be out of sight before we give up on it (3 s at 15 fps). */
+#define TARGET_LOST_FRAMES 45
+/* Detector resolution: 1.0 = full (slow), 2.0 = half (faster), 4.0 = quarter. */
+#define MARKER_DECIMATE 2.0f
 
 static vision_io_t s_io;
 static module_thread_t s_thread;
+
+static frame_source_t *s_source;
+static marker_detector_t *s_detector;
+static uint8_t *s_gray;
+
+/* Find the box with this ID in boxes[]; NULL if absent. */
+static const person_box_t *find_box(const person_box_t *boxes, int n, int32_t id)
+{
+    for (int i = 0; i < n; i++) {
+        if (boxes[i].id == id) {
+            return &boxes[i];
+        }
+    }
+    return NULL;
+}
+
+/* The box covering the most image (the closest person). */
+static int32_t biggest_box_id(const person_box_t *boxes, int n)
+{
+    int best = 0;
+    for (int i = 1; i < n; i++) {
+        if (boxes[i].w * boxes[i].h > boxes[best].w * boxes[best].h) {
+            best = i;
+        }
+    }
+    return boxes[best].id;
+}
 
 static void *vision_loop(void *arg)
 {
     (void)arg;
 
-    periodic_timer_t timer;
-    periodic_timer_init(&timer, VISION_RATE_HZ);
+    tracker_t tracker;
+    tracker_init(&tracker);
+    dist_filter_t dist;
+    dist_filter_init(&dist);
 
+    int32_t target_id = PERSON_ID_NONE;
+    int frames_lost = 0;
     uint32_t frame = 0;
     uint32_t click_seq = 0;
     uint32_t reid_seq = 0;
 
     while (module_thread_should_run(&s_thread)) {
+        const uint8_t *raw = NULL;
+        int rc = frame_source_next(s_source, &raw);
+        if (rc > 0) {
+            continue; /* no frame yet; check for a stop request and wait again */
+        }
+        if (rc < 0) {
+            fprintf(stderr, "[vision] camera failed, stopping vision\n");
+            break;
+        }
         frame++;
-        // TODO(Ishaan): grab a frame from the camera (start with an ArUco/AprilTag marker,
-        //               then switch to TI Edge AI person detection).
-        // TODO(Ishaan): track people frame to frame and give each an ID.
-        // TODO(Ishaan): distance ~= focal_length_px * person_height / box_height_px, smoothed.
 
+        /* 1. Find the tags in this frame. */
+        bayer_rggb8_to_gray(raw, FRAME_W, FRAME_H, s_gray);
+        marker_hit_t hits[MAX_PEOPLE];
+        int n_hits = marker_detect(s_detector, s_gray, FRAME_W, FRAME_H, hits, MAX_PEOPLE);
+
+        /* 2. Messages from other modules (applied to the tracker's IDs before
+         *    this frame's boxes are matched). */
         web_to_vision_t click;
         if (mailbox_read_latest(s_io.click_in, &click, &click_seq, NULL)) {
-            // TODO(Ishaan): make click.person_id the target (ignore it if that person is gone).
+            /* The user clicked a person: make them the target (ignore it if gone). */
+            if (tracker_has_id(&tracker, click.person_id) && click.person_id != target_id) {
+                target_id = click.person_id;
+                frames_lost = 0;
+                dist_filter_reset(&dist);
+            }
         }
-
         reid_to_vision_t match;
         if (mailbox_read_latest(s_io.reid_in, &match, &reid_seq, NULL)) {
-            // TODO(Ishaan): if match.is_match, give match.person_id the target's ID.
+            /* Re-ID says this person is our target again: give them the target's ID. */
+            if (match.is_match && match.target_id == target_id) {
+                tracker_rename(&tracker, match.person_id, target_id);
+            }
         }
 
+        /* 3. Give every box a stable ID. */
+        person_box_t dets[MAX_PEOPLE];
+        for (int i = 0; i < n_hits; i++) {
+            dets[i] = hits[i].box;
+        }
+        person_box_t boxes[MAX_PEOPLE];
+        int n = tracker_update(&tracker, dets, n_hits, boxes);
+
+        /* 4. Choose / keep the target. */
+        if (target_id == PERSON_ID_NONE && n > 0) {
+            target_id = biggest_box_id(boxes, n); /* nobody chosen yet: take the closest */
+            frames_lost = 0;
+            dist_filter_reset(&dist);
+        }
+        const person_box_t *target = (target_id != PERSON_ID_NONE) ? find_box(boxes, n, target_id) : NULL;
+        if (target != NULL) {
+            frames_lost = 0;
+        } else if (target_id != PERSON_ID_NONE && ++frames_lost > TARGET_LOST_FRAMES) {
+            target_id = PERSON_ID_NONE; /* gone too long: next frame picks a new one */
+            dist_filter_reset(&dist);
+        }
+
+        /* 5. Publish. */
         vision_to_behaviour_t to_behaviour = { 0 };
         to_behaviour.frame = frame;
-        to_behaviour.target_id = PERSON_ID_NONE;
-        to_behaviour.target_detected = false;
+        to_behaviour.target_id = target_id;
+        to_behaviour.target_detected = (target != NULL);
+        if (target != NULL) {
+            to_behaviour.offset_x = geom_offset_x(target);
+            to_behaviour.offset_y = geom_offset_y(target);
+            float d = geom_distance_m(FOCAL_PX, MARKER_TAG_SIZE_M, target->h, FRAME_H);
+            if (d > 0.0f) {
+                to_behaviour.distance_m = dist_filter_update(&dist, d, DISTANCE_ALPHA);
+            }
+        }
         mailbox_publish(s_io.behaviour_out, &to_behaviour);
 
         vision_to_web_t to_web = { 0 };
         to_web.frame = frame;
-        to_web.target_id = PERSON_ID_NONE;
-        to_web.count = 0;
+        to_web.target_id = target_id;
+        to_web.count = (uint32_t)n;
+        for (int i = 0; i < n; i++) {
+            to_web.boxes[i] = boxes[i];
+        }
         mailbox_publish(s_io.web_out, &to_web);
 
-        // TODO(Ishaan): fill crops from a ring of VISION_REID_CROP_LIFETIME_FRAMES buffers
-        //               (see the ownership rules in vision_to_reid.h).
+        /* TODO(Ishaan): fill the crops from a ring of VISION_REID_CROP_LIFETIME_FRAMES
+         *               RGB buffers (see the ownership rules in vision_to_reid.h).
+         *               Until then the crops are empty (pixels == NULL). */
         vision_to_reid_t to_reid = { 0 };
         to_reid.frame = frame;
-        to_reid.target_id = PERSON_ID_NONE;
-        to_reid.count = 0;
+        to_reid.target_id = target_id;
+        to_reid.count = (uint32_t)n;
+        for (int i = 0; i < n; i++) {
+            to_reid.people[i].box = boxes[i];
+        }
         mailbox_publish(s_io.reid_out, &to_reid);
-
-        periodic_timer_wait(&timer);
     }
     return NULL;
 }
@@ -82,7 +195,21 @@ int vision_init(const vision_io_t *io)
     }
     s_io = *io;
 
-    // TODO(Ishaan): open the camera and load the detection model on the accelerator.
+    const char *recording = getenv("VISION_RAW_FILE");
+    if (recording != NULL && recording[0] != '\0') {
+        s_source = frame_source_open_file(recording);
+    } else {
+        /* The sensor forgets its exposure/gain after every camera setup. */
+        camera_set_exposure_gain(CAMERA_SUBDEV, CAMERA_EXPOSURE, CAMERA_ANALOGUE_GAIN);
+        s_source = frame_source_open_camera(CAMERA_DEVICE);
+    }
+    s_detector = marker_create(MARKER_DECIMATE);
+    s_gray = malloc(FRAME_BYTES);
+    if (s_source == NULL || s_detector == NULL || s_gray == NULL) {
+        fprintf(stderr, "[vision] init failed\n");
+        vision_cleanup();
+        return -1;
+    }
     return 0;
 }
 
@@ -98,6 +225,11 @@ void vision_stop(void)
 
 void vision_cleanup(void)
 {
-    // TODO(Ishaan): close the camera, unload the model, free crop buffers.
+    frame_source_close(s_source);
+    s_source = NULL;
+    marker_destroy(s_detector);
+    s_detector = NULL;
+    free(s_gray);
+    s_gray = NULL;
     s_io = (vision_io_t){ 0 };
 }

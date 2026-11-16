@@ -11,6 +11,8 @@
 #ifndef VISION_TRACKER_H
 #define VISION_TRACKER_H
 
+#include <stdbool.h>
+
 #include "interfaces/interfaces_common.h"
 
 /* Two boxes are "the same person" only if they overlap at least this much. */
@@ -37,5 +39,15 @@ float box_iou(const person_box_t *a, const person_box_t *b);
  */
 int tracker_update(tracker_t *t, const person_box_t *dets, int n_dets,
                    person_box_t *out);
+
+/* True if a track with this ID exists (seen recently enough not to be forgotten). */
+bool tracker_has_id(const tracker_t *t, int32_t id);
+
+/*
+ * Give the track `from_id` the ID `to_id`. If another track already has
+ * `to_id`, the two swap IDs. Does nothing if `from_id` does not exist.
+ * (Used when Re-ID says "this person is really that earlier target".)
+ */
+void tracker_rename(tracker_t *t, int32_t from_id, int32_t to_id);
 
 #endif /* VISION_TRACKER_H */

@@ -98,6 +98,7 @@ target_link_libraries(robot_apriltag PUBLIC Threads::Threads m)
 
 add_library(robot_vision STATIC
     src/vision/vision.c
+    src/vision/frame_source.c
     src/vision/tracker.c
     src/vision/geometry.c
     src/vision/bayer.c
@@ -134,6 +135,8 @@ target_link_libraries(robot_fake PUBLIC robot_common)
 
 # ---- The robot program --------------------------------------------------------
 # Vision tool: run the marker detector over a raw camera recording.
+add_executable(vision_demo src/vision/tools/vision_demo.c)
+target_link_libraries(vision_demo PRIVATE robot_vision)
 add_executable(marker_check src/vision/tools/marker_check.c)
 target_link_libraries(marker_check PRIVATE robot_vision)
 
@@ -180,6 +183,11 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_vision_marker tests/test_vision_marker.c)
     target_link_libraries(test_vision_marker PRIVATE robot_vision)
     add_test(NAME vision_marker COMMAND test_vision_marker)
+
+    # Whole Vision module on a generated recording (no camera needed)
+    add_executable(test_vision_pipeline tests/test_vision_pipeline.c)
+    target_link_libraries(test_vision_pipeline PRIVATE robot_vision)
+    add_test(NAME vision_pipeline COMMAND test_vision_pipeline)
 
     add_executable(test_fake_data tests/test_fake_data.c)
     target_link_libraries(test_fake_data PRIVATE robot_fake)
