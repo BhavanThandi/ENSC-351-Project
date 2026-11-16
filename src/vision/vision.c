@@ -53,6 +53,8 @@
  * On the board: 2.0 takes 264 ms per frame, 4.0 takes 83 ms and finds the tag
  * just as often at 3 m. */
 #define MARKER_DECIMATE 4.0f
+/* Oldest Re-ID match (in frames) still trusted to rename a track. */
+#define REID_MAX_MATCH_AGE 4u
 /* How often "no target" is published when running without a camera. */
 #define NO_CAMERA_RATE_HZ 15
 
@@ -164,8 +166,11 @@ static void *vision_loop(void *arg)
         }
         reid_to_vision_t match;
         if (mailbox_read_latest(s_io.reid_in, &match, &reid_seq, NULL)) {
-            /* Re-ID says this person is our target again: give them the target's ID. */
-            if (match.is_match && target_id != PERSON_ID_NONE && match.target_id == target_id) {
+            /* Re-ID says this person is our target again: give them the target's ID.
+             * Only while the target is actually missing, and only for a recent
+             * frame, so a late result can't swap IDs after the target reappears. */
+            if (match.is_match && target_id != PERSON_ID_NONE && match.target_id == target_id &&
+                !tracker_has_id(&tracker, target_id) && frame - match.frame <= REID_MAX_MATCH_AGE) {
                 tracker_rename(&tracker, match.person_id, target_id);
             }
         }

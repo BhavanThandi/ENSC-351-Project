@@ -13,16 +13,19 @@ typedef struct {
     mailbox_t *behaviour_out; /* publishes voice_to_behaviour_t */
 } voice_io_t;
 
-/* Store the mailbox and open the microphone. Returns 0 on success, -1 on failure. */
+/* Store the mailbox and optional ROBOT_VOICE_DEVICE setting. */
 int voice_init(const voice_io_t *io);
 
-/* Spawn the voice thread. Returns 0 on success, -1 on failure. */
+/* Spawn the voice thread if ROBOT_VOICE_DEVICE was set. */
 int voice_start(void);
+
+/* True while the capture worker is running. */
+bool voice_is_running(void);
 
 /* Stop the thread. */
 void voice_stop(void);
 
-/* Close the microphone. Safe to call even if init failed. */
+/* Reset the module after voice_stop. Safe to call even if init failed. */
 void voice_cleanup(void);
 
 #endif /* VOICE_VOICE_H */

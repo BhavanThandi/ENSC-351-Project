@@ -41,6 +41,8 @@ The Web module also needs libwebsockets, json-c and pkg-config:
 sudo apt install pkg-config libwebsockets-dev libjson-c-dev   # once, for the host build
 ```
 
+Voice commands are optional: they only run when `ROBOT_VOICE_DEVICE` is set, and need PocketSphinx, FFmpeg and `arecord` (alsa-utils) on the board. See [src/voice/README.md](src/voice/README.md).
+
 ### Host build (your PC)
 
 ```sh
