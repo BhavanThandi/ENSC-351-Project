@@ -19,8 +19,10 @@
  */
 #include "vision/vision.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "common/module_thread.h"
 #include "common/time_util.h"
@@ -116,6 +118,33 @@ static void run_without_camera(void)
     }
 }
 
+/* The newest frame, shrunk for the video stream (see vision_copy_latest_frame). */
+static pthread_mutex_t s_stream_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t s_stream_rgb[VISION_STREAM_BYTES];
+static uint32_t s_stream_frame; /* 0 = none yet */
+
+static void publish_stream_frame(const uint8_t *raw, uint32_t frame)
+{
+    /* Convert outside the lock, so a reader never waits for the conversion. */
+    static uint8_t scratch[VISION_STREAM_BYTES];
+    bayer_rggb8_to_rgb_scaled(raw, FRAME_W, FRAME_H, scratch, VISION_STREAM_W, VISION_STREAM_H);
+    pthread_mutex_lock(&s_stream_lock);
+    memcpy(s_stream_rgb, scratch, sizeof scratch);
+    s_stream_frame = frame;
+    pthread_mutex_unlock(&s_stream_lock);
+}
+
+uint32_t vision_copy_latest_frame(uint8_t *out)
+{
+    pthread_mutex_lock(&s_stream_lock);
+    uint32_t frame = s_stream_frame;
+    if (frame != 0) {
+        memcpy(out, s_stream_rgb, sizeof s_stream_rgb);
+    }
+    pthread_mutex_unlock(&s_stream_lock);
+    return frame;
+}
+
 static void *vision_loop(void *arg)
 {
     (void)arg;
@@ -150,6 +179,7 @@ static void *vision_loop(void *arg)
 
         /* 1. Find the tags in this frame. */
         bayer_rggb8_to_gray(raw, FRAME_W, FRAME_H, s_gray);
+        publish_stream_frame(raw, frame); /* before the boxes for this frame go out */
         marker_hit_t hits[MAX_PEOPLE];
         int n_hits = marker_detect(s_detector, s_gray, FRAME_W, FRAME_H, hits, MAX_PEOPLE);
 
@@ -298,5 +328,8 @@ void vision_cleanup(void)
     s_gray = NULL;
     crops_destroy(s_crops);
     s_crops = NULL;
+    pthread_mutex_lock(&s_stream_lock);
+    s_stream_frame = 0;
+    pthread_mutex_unlock(&s_stream_lock);
     s_io = (vision_io_t){ 0 };
 }

@@ -109,6 +109,14 @@ int main(void)
     CHECK(b.offset_x > 0.2f && b.offset_x < 0.4f);
     CHECK(b.distance_m > 0.0f && b.distance_m < 50.0f);
 
+    /* The video stream gets the picture: a white scene is white, and the frame
+     * number is one Behaviour has already seen or is about to. */
+    uint8_t *stream = malloc(VISION_STREAM_BYTES);
+    uint32_t stream_frame = vision_copy_latest_frame(stream);
+    CHECK(stream_frame >= b.frame);
+    CHECK(stream[0] == 255 && stream[1] == 255 && stream[2] == 255);
+    free(stream);
+
     vision_to_web_t w;
     uint32_t seq = 0;
     CHECK(mailbox_read_latest(&to_web, &w, &seq, NULL));

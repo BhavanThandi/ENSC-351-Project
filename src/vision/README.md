@@ -70,6 +70,17 @@ Vision sets the sensor's exposure (800) and analogue gain (225) itself, because 
   `v4l2-ctl -d /dev/video-imx219-cam0 --set-fmt-video=width=1920,height=1080,pixelformat=RGGB --stream-mmap --stream-count=150 --stream-to=/tmp/clip.raw`.
   A `VISION_RAW_FILE` that can't be opened is an error.
 
+## Frames for the video stream
+
+Vision owns the camera, so Web gets its pictures from Vision. From any thread in `robot`:
+
+```c
+uint8_t rgb[VISION_STREAM_BYTES];                 /* 640 x 360 x 3 */
+uint32_t frame = vision_copy_latest_frame(rgb);   /* 0 = no frame yet */
+```
+
+`rgb` is RGB888, R first, row by row, no padding, not white-balanced (it leans green). `frame` is numbered like `vision_to_web_t.frame`, and the picture for frame N is available before the boxes for frame N are published. Boxes are 0..1, so they scale to any picture size.
+
 ## Calibrating the distance
 
 Distance = `FOCAL_PX` x tag size / tag height in pixels. `FOCAL_PX` (in `vision.c`) is **1520**, measured with a tape measure at 2.0 m (Vision then read 2.05 m).
@@ -91,5 +102,4 @@ The last line gives the focal length in pixels. Put it in `FOCAL_PX`. The third 
 - **Person detection** (TI Edge AI) is blocked: the board runs the plain BeagleBoard Debian image, which has no TI software.
 - **Crops are of the tag, not the person**, so Re-ID has nothing to compare until person detection exists. The crops are not white-balanced (they look green).
 - **Distance uses the tag's upright box height**, so a tag tilted 45 degrees reads about 30% too close. Using the tag's edge length would fix it.
-- **Camera sharing:** Vision opens the camera itself. How frames reach the video stream is still to be agreed with Web.
 - **Re-acquiring a lost target:** a tag hidden for 1 to 3 seconds comes back with a new ID. Re-ID is expected to bridge the gap.
