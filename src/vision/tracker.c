@@ -125,12 +125,15 @@ bool tracker_has_id(const tracker_t *t, int32_t id)
 void tracker_rename(tracker_t *t, int32_t from_id, int32_t to_id)
 {
     int from = find_track(t, from_id);
-    if (from < 0 || from_id == to_id) {
-        return;
+    if (from < 0 || from_id == to_id || to_id < 1) {
+        return; /* real IDs are >= 1; never hand out PERSON_ID_NONE */
     }
     int to = find_track(t, to_id);
     if (to >= 0) {
         t->box[to].id = from_id; /* swap */
     }
     t->box[from].id = to_id;
+    if (to_id >= t->next_id) {
+        t->next_id = to_id + 1; /* so a later new track can't reuse to_id */
+    }
 }
