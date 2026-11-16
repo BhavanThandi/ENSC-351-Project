@@ -30,6 +30,7 @@
 #include "interfaces/vision_to_web.h"
 #include "interfaces/web_to_vision.h"
 #include "vision/bayer.h"
+#include "vision/crops.h"
 #include "vision/frame_source.h"
 #include "vision/geometry.h"
 #include "vision/marker.h"
@@ -61,6 +62,7 @@ static module_thread_t s_thread;
 static frame_source_t *s_source;
 static marker_detector_t *s_detector;
 static uint8_t *s_gray;
+static crops_t *s_crops;
 
 /* Find the box with this ID in boxes[]; NULL if absent. */
 static const person_box_t *find_box(const person_box_t *boxes, int n, int32_t id)
@@ -214,15 +216,17 @@ static void *vision_loop(void *arg)
         }
         mailbox_publish(s_io.web_out, &to_web);
 
-        /* TODO(Ishaan): fill the crops from a ring of VISION_REID_CROP_LIFETIME_FRAMES
-         *               RGB buffers (see the ownership rules in vision_to_reid.h).
-         *               Until then the crops are empty (pixels == NULL). */
+        /* Re-ID gets each box plus a small RGB crop. The crop pixels live in a ring of
+         * buffers owned by `s_crops`; see vision_to_reid.h for how long they stay valid. */
         vision_to_reid_t to_reid = { 0 };
         to_reid.frame = frame;
         to_reid.target_id = target_id;
         to_reid.count = (uint32_t)n;
+        image_crop_t crop[MAX_PEOPLE];
+        crops_fill(s_crops, frame, raw, FRAME_W, FRAME_H, boxes, n, crop);
         for (int i = 0; i < n; i++) {
             to_reid.people[i].box = boxes[i];
+            to_reid.people[i].crop = crop[i];
         }
         mailbox_publish(s_io.reid_out, &to_reid);
     }
@@ -260,7 +264,8 @@ int vision_init(const vision_io_t *io)
     }
     s_detector = marker_create(MARKER_DECIMATE);
     s_gray = malloc(FRAME_BYTES);
-    if (s_detector == NULL || s_gray == NULL) {
+    s_crops = crops_create();
+    if (s_detector == NULL || s_gray == NULL || s_crops == NULL) {
         fprintf(stderr, "[vision] init failed\n");
         vision_cleanup();
         return -1;
@@ -286,5 +291,7 @@ void vision_cleanup(void)
     s_detector = NULL;
     free(s_gray);
     s_gray = NULL;
+    crops_destroy(s_crops);
+    s_crops = NULL;
     s_io = (vision_io_t){ 0 };
 }

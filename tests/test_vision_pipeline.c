@@ -118,6 +118,10 @@ int main(void)
     seq = 0;
     CHECK(mailbox_read_latest(&to_reid, &r, &seq, NULL));
     CHECK(r.count == 1 && r.people[0].box.id == 1 && r.target_id == 1);
+    /* Re-ID also gets a picture of the person. */
+    CHECK(r.people[0].crop.pixels != NULL);
+    CHECK(r.people[0].crop.width > 0 && r.people[0].crop.height > 0);
+    CHECK(r.people[0].crop.stride == (uint32_t)r.people[0].crop.width * 3);
 
     /* A click on a person that does not exist is ignored. */
     web_to_vision_t c = { .frame = b.frame, .person_id = 99 };
