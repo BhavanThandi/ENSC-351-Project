@@ -81,6 +81,32 @@ int main(void)
     }
     CHECK(tracker_update(&t, many, MAX_PEOPLE + 3, out) <= MAX_PEOPLE);
 
+    /* tracker_has_id / tracker_rename */
+    tracker_init(&t);
+    person_box_t two[2] = {mk(0.1f, 0.2f, 0.2f, 0.5f), mk(0.6f, 0.2f, 0.2f, 0.5f)};
+    tracker_update(&t, two, 2, out); /* IDs 1 and 2 */
+    CHECK(tracker_has_id(&t, 1) && tracker_has_id(&t, 2) && !tracker_has_id(&t, 3));
+    tracker_rename(&t, 2, 9); /* free ID: just renamed */
+    CHECK(tracker_has_id(&t, 9) && !tracker_has_id(&t, 2));
+    tracker_rename(&t, 9, 1); /* ID in use: the two swap */
+    CHECK(tracker_has_id(&t, 1) && tracker_has_id(&t, 9));
+    tracker_update(&t, two, 2, out);
+    for (int i = 0; i < 2; i++) {
+        if (out[i].x < 0.5f) CHECK(out[i].id == 9); /* left person was ID 1, now 9 */
+        else CHECK(out[i].id == 1);
+    }
+    tracker_rename(&t, 77, 5); /* missing track: nothing happens */
+    CHECK(!tracker_has_id(&t, 77) && !tracker_has_id(&t, 5));
+    tracker_rename(&t, 1, PERSON_ID_NONE); /* never hand out the "nobody" ID */
+    CHECK(tracker_has_id(&t, 1) && !tracker_has_id(&t, PERSON_ID_NONE));
+    /* A new track must not reuse an ID a rename handed out (9 above): it gets 10. */
+    person_box_t three[3] = {two[0], two[1], mk(0.35f, 0.7f, 0.1f, 0.1f)};
+    int n3 = tracker_update(&t, three, 3, out);
+    CHECK(n3 == 3);
+    for (int i = 0; i < n3; i++) {
+        CHECK(out[i].id == 1 || out[i].id == 9 || out[i].id == 10);
+    }
+
     if (failures == 0) printf("vision tracker: all tests passed\n");
     return failures ? 1 : 0;
 }
