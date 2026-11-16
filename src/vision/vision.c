@@ -34,15 +34,18 @@
 #define CAMERA_EXPOSURE 800
 #define CAMERA_ANALOGUE_GAIN 225
 
-/* Camera focal length in pixels at 1080p. PLACEHOLDER: measure it with
- * `marker_check <recording> <distance_m>` and put the result here. */
-#define FOCAL_PX 1390.0f
+/* Camera focal length in pixels at 1080p, for our printed tag. Measured with
+ * `marker_check <recording> <distance_m>` (about 1950 at 3.05 m). Re-check with a
+ * tape measure: stand at 2.0 m and vision_demo should print about 2.0 m. */
+#define FOCAL_PX 1950.0f
 /* Smoothing of the distance: 0..1, higher follows changes faster. */
 #define DISTANCE_ALPHA 0.3f
 /* Frames the target may be out of sight before we give up on it (3 s at 15 fps). */
 #define TARGET_LOST_FRAMES 45
-/* Detector resolution: 1.0 = full (slow), 2.0 = half (faster), 4.0 = quarter. */
-#define MARKER_DECIMATE 2.0f
+/* Detector resolution: 1.0 = full (slow), 2.0 = half, 4.0 = quarter.
+ * On the board: 2.0 takes 264 ms per frame, 4.0 takes 83 ms and finds the tag
+ * just as often at 3 m. */
+#define MARKER_DECIMATE 4.0f
 
 static vision_io_t s_io;
 static module_thread_t s_thread;

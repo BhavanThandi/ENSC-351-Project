@@ -20,9 +20,8 @@ struct frame_source {
     int fd;
     void *map[NUM_BUFFERS];
     size_t map_len[NUM_BUFFERS];
-    int held; /* buffer index lent to the caller, -1 if none */
     bool streaming;
-    /* file */
+    /* file (or, for the camera, the cached copy of the latest frame) */
     FILE *fp;
     uint8_t *frame;
 };
@@ -44,7 +43,10 @@ frame_source_t *frame_source_open_camera(const char *device)
         return NULL;
     }
     fs->fd = -1;
-    fs->held = -1;
+    fs->frame = malloc(FRAME_BYTES);
+    if (fs->frame == NULL) {
+        goto fail;
+    }
 
     fs->fd = open(device, O_RDWR);
     if (fs->fd < 0) {
@@ -123,7 +125,6 @@ frame_source_t *frame_source_open_file(const char *path)
         return NULL;
     }
     fs->fd = -1;
-    fs->held = -1;
     fs->fp = fopen(path, "rb");
     fs->frame = malloc(FRAME_BYTES);
     if (fs->fp == NULL || fs->frame == NULL) {
@@ -134,38 +135,63 @@ frame_source_t *frame_source_open_file(const char *path)
     return fs;
 }
 
-static int next_from_camera(frame_source_t *fs, const uint8_t **raw)
+/* Take one filled buffer from the camera, or return -1/1 as frame_source_next does. */
+static int dequeue(frame_source_t *fs, int timeout_ms)
 {
-    /* Give back the buffer we lent out last time. */
-    if (fs->held >= 0) {
-        struct v4l2_buffer buf;
-        memset(&buf, 0, sizeof buf);
-        buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        buf.memory = V4L2_MEMORY_MMAP;
-        buf.index = (unsigned)fs->held;
-        xioctl(fs->fd, VIDIOC_QBUF, &buf);
-        fs->held = -1;
-    }
-
-    /* Wait up to 200 ms so the caller can notice a stop request. */
     struct pollfd pfd = { .fd = fs->fd, .events = POLLIN };
-    int r = poll(&pfd, 1, 200);
+    int r = poll(&pfd, 1, timeout_ms);
     if (r == 0) {
-        return 1;
+        return -2; /* nothing ready */
     }
     if (r < 0) {
-        return (errno == EINTR) ? 1 : -1;
+        return (errno == EINTR) ? -2 : -1;
     }
-
     struct v4l2_buffer buf;
     memset(&buf, 0, sizeof buf);
     buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buf.memory = V4L2_MEMORY_MMAP;
     if (xioctl(fs->fd, VIDIOC_DQBUF, &buf) < 0) {
-        return (errno == EAGAIN) ? 1 : -1;
+        return (errno == EAGAIN) ? -2 : -1;
     }
-    fs->held = (int)buf.index;
-    *raw = fs->map[buf.index];
+    return (int)buf.index;
+}
+
+static void requeue(frame_source_t *fs, int index)
+{
+    struct v4l2_buffer buf;
+    memset(&buf, 0, sizeof buf);
+    buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buf.memory = V4L2_MEMORY_MMAP;
+    buf.index = (unsigned)index;
+    xioctl(fs->fd, VIDIOC_QBUF, &buf);
+}
+
+static int next_from_camera(frame_source_t *fs, const uint8_t **raw)
+{
+    /* Wait up to 200 ms so the caller can notice a stop request. */
+    int idx = dequeue(fs, 200);
+    if (idx == -2) {
+        return 1;
+    }
+    if (idx < 0) {
+        return -1;
+    }
+
+    /* If we fell behind, frames are queued: skip to the newest one. */
+    for (;;) {
+        int newer = dequeue(fs, 0);
+        if (newer < 0) {
+            break;
+        }
+        requeue(fs, idx);
+        idx = newer;
+    }
+
+    /* The camera's buffers are very slow to read pixel by pixel, so copy the
+     * frame into ordinary memory once and hand the buffer straight back. */
+    memcpy(fs->frame, fs->map[idx], FRAME_BYTES);
+    requeue(fs, idx);
+    *raw = fs->frame;
     return 0;
 }
 
