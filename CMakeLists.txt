@@ -199,6 +199,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(test_web PRIVATE robot_web)
     add_test(NAME web COMMAND test_web)
 
+    add_executable(test_reid tests/test_reid.c)
+    target_link_libraries(test_reid PRIVATE robot_reid robot_fake)
+    add_test(NAME reid COMMAND test_reid)
+
     add_test(NAME fake_demo COMMAND fake_demo 2)
 
     add_executable(test_balance_control tests/test_balance_control.c)

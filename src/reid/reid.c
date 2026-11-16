@@ -105,18 +105,21 @@ static void *reid_loop(void *arg)
     signature_t reference;
 
     while (module_thread_should_run(&s_thread)) {
-        mailbox_t *input = s_io.vision_in;
-        /* Hold the producer's crop lock while reading borrowed pixels. */
-        pthread_mutex_lock(&input->lock);
-        if (input->seq != 0 && input->seq != vision_seq) {
-            vision_to_reid_t frame;
-            memcpy(&frame, input->data, sizeof(frame));
-            vision_seq = input->seq;
-            if (frame.target_id != reference_id) {
+        /* The crop pixels stay valid until Vision publishes
+         * VISION_REID_CROP_LIFETIME_FRAMES more frames (vision_to_reid.h). We turn
+         * them into signatures right after reading, well inside that window, so no
+         * lock on Vision's mailbox is needed. */
+        vision_to_reid_t frame;
+        if (mailbox_read_latest(s_io.vision_in, &frame, &vision_seq, NULL)) {
+            /* A different person was selected: start learning them. A cleared
+             * selection (PERSON_ID_NONE) keeps the reference, because Vision may
+             * drop the target for a while and the same person can come back. */
+            if (frame.target_id >= 1 && frame.target_id != reference_id) {
                 reference_id = frame.target_id;
                 have_reference = false;
             }
-            if (reference_id >= 1 && frame.count <= MAX_PEOPLE) {
+            /* Nothing to match for while Vision has no target. */
+            if (reference_id >= 1 && frame.target_id == reference_id && frame.count <= MAX_PEOPLE) {
                 const reid_person_t *target = NULL;
                 for (uint32_t i = 0; i < frame.count; ++i) {
                     if (frame.people[i].box.id == reference_id) {
@@ -141,7 +144,6 @@ static void *reid_loop(void *arg)
             }
         }
 
-        pthread_mutex_unlock(&input->lock);
         periodic_timer_wait(&timer);
     }
     return NULL;

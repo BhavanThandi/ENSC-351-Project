@@ -76,18 +76,36 @@ int main(void)
     CHECK(!result.is_match);
     puts("Ambiguous match rejected");
 
-    /* Clear the selection, then select someone whose crop is absent. */
-    vision_to_reid_t cleared = {
-        .frame = returned.frame + 1,
-        .target_id = PERSON_ID_NONE,
-    };
+    /* While Vision has no target there is nobody to match for: no result. */
+    vision_to_reid_t cleared = returned;
+    cleared.frame = returned.frame + 1;
+    cleared.target_id = PERSON_ID_NONE;
     mailbox_publish(&vision, &cleared);
     time_sleep_ms(150);
-    returned.frame = cleared.frame + 1;
-    mailbox_publish(&vision, &returned);
-    time_sleep_ms(150);
     CHECK(!mailbox_read_latest(&matches, &result, &sequence, NULL));
-    puts("Clearing selection discarded the reference");
+    puts("No result while Vision has no target");
+
+    /* Selecting a different person replaces the reference: learn the distractor,
+     * then the original target's look no longer matches. */
+    vision_to_reid_t other = {
+        .frame = cleared.frame + 1,
+        .target_id = seen.people[1].box.id,
+        .count = 1,
+        .people = { seen.people[1] },
+    };
+    mailbox_publish(&vision, &other);
+    time_sleep_ms(150);
+    vision_to_reid_t back = {
+        .frame = other.frame + 1,
+        .target_id = other.target_id,
+        .count = 1,
+        .people = { seen.people[0] },
+    };
+    back.people[0].box.id = 50;
+    mailbox_publish(&vision, &back);
+    result = expect_result(&matches, &sequence, back.frame);
+    CHECK(result.target_id == other.target_id && result.person_id == 50 && !result.is_match);
+    puts("Selecting someone else replaced the reference");
 
     reid_stop();
     reid_cleanup();
