@@ -1,0 +1,9 @@
+# A compiled binary from an x86 laptop will NOT run on the ARM64 BeagleY-AI
+hist_tracker
+
+# Generated files (upload source, not intermediate binaries/videos)
+result*.mp4
+tracked*.mp4
+reference_grid.png
+usb_reference_grid.png
+.DS_Store

@@ -41,6 +41,8 @@ The Web module also needs libwebsockets, json-c and pkg-config:
 sudo apt install pkg-config libwebsockets-dev libjson-c-dev   # once, for the host build
 ```
 
+Voice commands are optional: they only run when `ROBOT_VOICE_DEVICE` is set, and need PocketSphinx, FFmpeg and `arecord` (alsa-utils) on the board. See [src/voice/README.md](src/voice/README.md).
+
 ### Host build (your PC)
 
 ```sh
@@ -60,7 +62,46 @@ cmake --build build-bby
 
 This builds `build-bby/robot` for ARM64. Tests and `fake_demo` are host-only.
 
-The cross build links the board's libwebsockets and json-c, so it needs an ARM64 sysroot containing them (the toolchain file points pkg-config at it, never at the host's x86-64 libraries). The toolchain file uses `-DBBY_SYSROOT=<dir>`, else the `BBY_SYSROOT` environment variable, else `~/arm64-sysroot-trixie` if it exists, else the system's arm64 multiarch packages. Build one by copying the board's `/usr/include` and `/usr/lib` (after `sudo apt install libwebsockets-dev libjson-c-dev` on the board), or build natively on the board with the host instructions above.
+The cross build links the board's libwebsockets and json-c, so it needs an ARM64 sysroot containing them (the toolchain file points pkg-config at it, never at the host's x86-64 libraries). The toolchain file uses `-DBBY_SYSROOT=<dir>`, else the `BBY_SYSROOT` environment variable, else `~/arm64-sysroot-trixie` if it exists, else the system's arm64 multiarch packages.
+
+**Use a sysroot copied from the BeagleY-AI, not the multiarch packages.** The course VM is Debian 12 with libwebsockets 4.1.x (`libwebsockets.so.17`), but the board is Debian 13 with libwebsockets 4.3.x (`libwebsockets.so.19`). A multiarch build links fine on the VM and can then fail to run on the board because the library versions differ. A sysroot from the board has the same libraries as the board. After a build you can check which one you got: `readelf -d build-bby/robot | grep NEEDED` should list `libwebsockets.so.19`.
+
+#### Making the board sysroot (once)
+
+On the board, make sure the development files are installed (`libc6-dev` is already there if you can compile on the board):
+
+```sh
+sudo apt install libwebsockets-dev libjson-c-dev
+```
+
+On the host, copy only what the build reads, with `tar` over `ssh`, which copies symbolic links as links (the sysroot needs them, for example `libwebsockets.so` pointing at `libwebsockets.so.19`). Use your usual board login for `<user>`:
+
+```sh
+mkdir -p ~/arm64-sysroot-trixie
+ssh <user>@192.168.7.2 'tar -C / -cf - usr/include usr/lib/aarch64-linux-gnu usr/lib/ld-linux-aarch64.so.1' \
+    | tar -C ~/arm64-sysroot-trixie -xf -
+ln -s usr/lib ~/arm64-sysroot-trixie/lib      # see below; skip it if the link already exists
+```
+
+- `/usr/include` holds the headers (libwebsockets, json-c, the C library).
+- `/usr/lib/aarch64-linux-gnu` holds the libraries to link (libwebsockets, json-c, libc, libm, `crt1.o`) and the `pkgconfig/` files that CMake uses to find them.
+- `/usr/lib/ld-linux-aarch64.so.1` is a link to the dynamic loader, which the C library's `libc.so` linker script refers to.
+- You do not need to copy all of `/usr/lib`. The rest is libraries for the board's other programs, which this build never reads, so copying it only makes the sysroot much larger. The three paths above come to about 75 MB.
+- The `lib -> usr/lib` link is needed because the `libc.so` linker script refers to `/lib/aarch64-linux-gnu/libc.so.6` and `/lib/ld-linux-aarch64.so.1`, and inside a sysroot those paths resolve under `<sysroot>/lib`. On the board `/lib` is already a link to `usr/lib`, but copying only `/usr/...` does not bring it along. Without it the link step fails with `ld: cannot find /lib/aarch64-linux-gnu/libm.so.6 inside <sysroot>`. If your sysroot has no `lib` yet, create it with `ln -s usr/lib <sysroot>/lib`.
+
+Then use it with the existing cross build:
+
+```sh
+# ~/arm64-sysroot-trixie is picked up automatically
+cmake -S . -B build-bby -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake
+cmake --build build-bby
+
+# a sysroot somewhere else
+cmake -S . -B build-bby -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake -DBBY_SYSROOT=/path/to/sysroot
+# or: export BBY_SYSROOT=/path/to/sysroot
+```
+
+You can also build natively on the board with the host instructions above.
 
 ## Running on the board (NFS)
 
@@ -76,6 +117,19 @@ sudo ./robot          # sudo so the balance thread can use SCHED_FIFO
 ```
 
 Without `sudo` it still runs, but prints a warning and the balance loop runs as a normal thread.
+
+### Starting the webpage
+
+`robot` serves the webpage from a folder called `static/` in the **current working directory** it is started from, not from `src/web/static/` and not from the folder the program is in. So running `./build-host/robot` from the repository root (or from the build folder) starts fine, but every page request, including `http://localhost:8080/`, answers `404 Not Found`, because there is no `static/` there.
+
+Start `robot` from a folder that has `static/` next to it. `cmake --install` copies `robot` and `static/` together into one folder, which is what the board steps above use (`cd /mnt/remote/robot`). The same works on the host:
+
+```sh
+cmake --install build-host --prefix /tmp/robot
+cd /tmp/robot && ./robot
+```
+
+Then open `http://localhost:8080` in a browser on the host, or `http://192.168.7.2:8080` from the host PC when `robot` is running on the board. While developing the webpage you can also start the host build from `src/web/`, which has `static/` in it: `cd src/web && ../../build-host/robot`.
 
 ## Team conventions
 
