@@ -82,15 +82,16 @@
  * The chip numbers depend on probe order. `ls -l /sys/class/pwm/` shows which
  * pwmchip is which: 23000000.pwm = ePWM0, 23010000.pwm = ePWM1, and the servo is
  * the remaining eCAP chip (a 231x0000 address, npwm = 1).
- * TODO(Bhavan): set the three chip numbers from that listing. */
+ * Read from the board 2026-11-16: pwmchip3 = 23000000 (ePWM0), pwmchip4 = 23010000
+ * (ePWM1), pwmchip2 = 23120000 (eCAP2). */
 #define MOTOR_PWM_FREQ_HZ 20000 /* MDD3A accepts up to 20 kHz; above hearing range */
-#define MOTOR_LEFT_A_CHIP 0
+#define MOTOR_LEFT_A_CHIP 3
 #define MOTOR_LEFT_A_CHANNEL 0
-#define MOTOR_LEFT_B_CHIP 0
+#define MOTOR_LEFT_B_CHIP 3
 #define MOTOR_LEFT_B_CHANNEL 1
-#define MOTOR_RIGHT_A_CHIP 1
+#define MOTOR_RIGHT_A_CHIP 4
 #define MOTOR_RIGHT_A_CHANNEL 0
-#define MOTOR_RIGHT_B_CHIP 1
+#define MOTOR_RIGHT_B_CHIP 4
 #define MOTOR_RIGHT_B_CHANNEL 1
 
 /* Flip to -1 if a wheel spins backwards for a positive command. */
@@ -104,14 +105,14 @@
 /* ---- HARDWARE: wheel encoders (Hall A/B, GPIO character device) -------------- */
 
 /* Left: GPIO23 (A, pin 16), GPIO24 (B, pin 18). Right: GPIO26 (A, pin 37), GPIO27 (B, pin 13).
- * TODO(Bhavan): `gpiofind GPIO23` (etc.) prints "gpiochipN line" for each; A and B of
- * one wheel must be on the same chip. */
-#define ENCODER_LEFT_CHIP "/dev/gpiochip0"
-#define ENCODER_LEFT_A_LINE 0
-#define ENCODER_LEFT_B_LINE 1
-#define ENCODER_RIGHT_CHIP "/dev/gpiochip0"
-#define ENCODER_RIGHT_A_LINE 2
-#define ENCODER_RIGHT_B_LINE 3
+ * From `gpioinfo GPIO23` (etc.; libgpiod v2 has no gpiofind) on the board 2026-11-16.
+ * A and B of one wheel must be on the same chip. */
+#define ENCODER_LEFT_CHIP "/dev/gpiochip1"
+#define ENCODER_LEFT_A_LINE 7
+#define ENCODER_LEFT_B_LINE 10
+#define ENCODER_RIGHT_CHIP "/dev/gpiochip2"
+#define ENCODER_RIGHT_A_LINE 36
+#define ENCODER_RIGHT_B_LINE 33
 
 /* Flip to -1 if a wheel counts down when it rolls forward. */
 #define ENCODER_LEFT_SIGN 1.0f

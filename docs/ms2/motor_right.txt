@@ -1,0 +1,24 @@
+# sudo ./balance_hwcheck motor right 0.2, with sysfs PWM sampled before / ~0.5 s into the 1 s run / after
+# DRV8871 VM unpowered: wheel does not turn, encoder change 0 is expected
+# Expected: 0.2 x MOTOR_RIGHT_SIGN(-1) = -0.2 -> right B (pwmchip4/pwm1, header pin 33) = 10000/50000 ns
+# Overlays live after reboot 2026-11-16: epwm0-gpio15-gpio14, epwm1-gpio6-gpio13, ecap2-gpio18
+== before
+  /sys/class/pwm/pwmchip4/pwm0 (not exported)
+  /sys/class/pwm/pwmchip4/pwm1 (not exported)
+  /sys/class/pwm/pwmchip3/pwm0 (not exported)
+  /sys/class/pwm/pwmchip3/pwm1 (not exported)
+== during (t~0.5 s)
+  /sys/class/pwm/pwmchip4/pwm0 period=50000 duty_cycle=0 enable=1
+  /sys/class/pwm/pwmchip4/pwm1 period=50000 duty_cycle=10000 enable=1
+  /sys/class/pwm/pwmchip3/pwm0 period=50000 duty_cycle=0 enable=1
+  /sys/class/pwm/pwmchip3/pwm1 period=50000 duty_cycle=0 enable=1
+hwcheck exit=0
+== after
+  /sys/class/pwm/pwmchip4/pwm0 period=50000 duty_cycle=0 enable=0
+  /sys/class/pwm/pwmchip4/pwm1 period=50000 duty_cycle=0 enable=0
+  /sys/class/pwm/pwmchip3/pwm0 period=50000 duty_cycle=0 enable=0
+  /sys/class/pwm/pwmchip3/pwm1 period=50000 duty_cycle=0 enable=0
+== balance_hwcheck output
+Running the right motor at +0.20 for 1 s. Wheels OFF THE GROUND.
+Positive duty must roll that wheel FORWARD; otherwise flip MOTOR_RIGHT_SIGN.
+Encoder change: left +0, right +0 (the running wheel should match the duty's sign)
