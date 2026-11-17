@@ -129,7 +129,7 @@ int mjpeg_parser_feed(mjpeg_parser_t *p, const uint8_t *data, size_t len, mjpeg_
             break; /* frame not complete yet */
         }
         const uint8_t *jpeg = p->buf + hdr_end;
-        if (jpeg[0] == 0xFF && jpeg[1] == 0xD8) { /* JPEG start-of-image marker */
+        if (clen >= 2 && jpeg[0] == 0xFF && jpeg[1] == 0xD8) { /* JPEG start-of-image marker */
             on_frame(jpeg, (size_t)clen, ctx);
             frames++;
         } else {

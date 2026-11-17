@@ -61,6 +61,10 @@ static uint64_t s_vision_time_ns = 0; /* when boxes last arrived; 0 = never */
 /* Vision publishes every frame. If nothing has arrived for this long it has stopped or hung, and
  * the boxes we hold describe a scene that is gone. */
 #define VISION_STALE_NS 1000000000ull
+/* The unlocked page sends settings every 500 ms. A browser whose connection dies without closing
+ * (cable pulled, laptop asleep) never triggers CLOSED, so if that heartbeat stops for this long,
+ * fall back to STOP instead of publishing FOLLOW/MANUAL forever. */
+#define WEB_HEARTBEAT_TIMEOUT_NS 2000000000ull
 
 /*
  * Messages pushed to the browsers. Each kind keeps only its newest value plus a
@@ -628,6 +632,13 @@ static void *web_loop(void *arg)
             lws_callback_on_writable_all_protocol(web_context, &web_protocols[PROTO_ROBOT]);
         }
         s_news = false;
+
+        if (s_settings.mode != WEB_MODE_STOP &&
+            now_ns - s_settings.timestamp_ns > WEB_HEARTBEAT_TIMEOUT_NS) {
+            s_settings.mode = WEB_MODE_STOP;
+            printf("[web] No heartbeat from the controlling browser for 2 s; mode set to STOP\n");
+            s_news = true; /* tell the browsers on the next tick */
+        }
 
         mailbox_publish(s_io.behaviour_out, &s_settings);
     }
