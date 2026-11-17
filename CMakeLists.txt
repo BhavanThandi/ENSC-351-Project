@@ -158,6 +158,10 @@ if(NOT CMAKE_CROSSCOMPILING)
 
     add_test(NAME fake_demo COMMAND fake_demo 2)
 
+    # Real Web module + FAKE Vision boxes, for developing the webpage (see the file header)
+    add_executable(web_demo tests/web_demo.c)
+    target_link_libraries(web_demo PRIVATE robot_web robot_fake)
+
     add_executable(test_balance_control tests/test_balance_control.c)
     target_link_libraries(test_balance_control PRIVATE robot_balance_core)
     add_test(NAME balance_control COMMAND test_balance_control)
