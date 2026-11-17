@@ -15,6 +15,14 @@ set(CMAKE_SYSTEM_PROCESSOR aarch64)
 #   3. ~/arm64-sysroot-trixie, if it exists
 #   4. none: the system's ARM64 multiarch packages (dpkg --add-architecture arm64, then
 #      apt install libwebsockets-dev:arm64 libjson-c-dev:arm64)
+#
+# Use a sysroot copied from the board (1-3), not the multiarch packages (4). The course
+# VM is Debian 12 (libwebsockets 4.1.x, libwebsockets.so.17) but the BeagleY-AI is
+# Debian 13 (libwebsockets 4.3.x, libwebsockets.so.19). A multiarch build can link fine
+# and then fail to run on the board because of that version mismatch. The README
+# ("Cross build") shows how to make the sysroot: copy /usr/include and
+# /usr/lib/aarch64-linux-gnu (plus the /usr/lib/ld-linux-aarch64.so.1 loader link) from
+# the board, and add a "lib -> usr/lib" symlink if the sysroot has none.
 if(NOT DEFINED BBY_SYSROOT AND DEFINED ENV{BBY_SYSROOT})
     set(BBY_SYSROOT "$ENV{BBY_SYSROOT}")
 endif()
