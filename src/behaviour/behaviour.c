@@ -83,14 +83,13 @@ static void *behaviour_loop(void *arg)
             if (voice.command == VOICE_CMD_STOP) {
                 stop_latched = true;
             }
+            // TODO(Albert): act on FOLLOW/STAY too, only above a confidence threshold.
         }
 
         // Check whether controller input is valid/recent
         uint64_t now_ns = time_now_ns();
         bool controller_fresh = controller_ts != 0 && now_ns >= controller_ts && (now_ns - controller_ts) <= (uint64_t)CONTROLLER_TIMEOUT_MS * NS_PER_MS;
         bool controller_valid = controller.connected && controller_fresh;
-
-        // TODO(Albert): mode state machine: FOLLOW / SEARCH / MANUAL / STOP.
 
         // Clear stop latch
         if (web.mode == WEB_MODE_STOP) {
@@ -131,12 +130,12 @@ static void *behaviour_loop(void *arg)
         else {
             mode = MODE_STOP;
         }
-        // TODO(Albert): MANUAL: controller sticks -> speed and turn; the controller always overrides.
+        // TODO(Albert): the controller should override FOLLOW/SEARCH too, not only in WEB_MODE_MANUAL.
         // TODO(Albert): FOLLOW: keep vision.offset_x near 0 and vision.distance_m near web.set_distance_m;
         //               camera pitch from vision.offset_y.
         // TODO(Albert): SEARCH: record the target's recent path; when lost, move slowly along it for 3-5 s.
-        // TODO(Albert): stop rules: voice STOP, controller disconnected or stale, target lost past the
-        //               search limits, balance.fallen, or any input mailbox going stale.
+        // TODO(Albert): remaining stop rules: target lost past the search limits, or any input
+        //               mailbox (web, vision, balance) going stale.
 
         behaviour_to_balance_t cmd = { 0 }; /* enable = false: motors off until real logic exists */
         cmd.timestamp_ns = time_now_ns();
@@ -156,13 +155,12 @@ static void *behaviour_loop(void *arg)
             case MODE_FOLLOW:
                 // TODO: calculate commands
                 break;
-            
+
             case MODE_SEARCH:
                 // TODO: implement target search
                 break;
-            
-            case MODE_MANUAL:
-                // TODO: calculate commands
+
+            case MODE_MANUAL: {
                 float forward = clamp_axis(apply_deadzone(controller.left_y));
                 float steering = clamp_axis(apply_deadzone(controller.left_x));
 
@@ -170,7 +168,8 @@ static void *behaviour_loop(void *arg)
                 cmd.turn_rate_dps = -steering * MANUAL_MAX_TURN_DPS;
                 cmd.enable = false;
                 break;
-            
+            }
+
             default:
                 mode = MODE_STOP;
                 break;
@@ -181,6 +180,7 @@ static void *behaviour_loop(void *arg)
             static int print_counter = 0;
             if (++print_counter >= BEHAVIOUR_RATE_HZ) {
                 printf("[manual] forward=%+.3f m/s, turn=%+.1f deg/s\n", cmd.forward_speed_mps, cmd.turn_rate_dps);
+                fflush(stdout);
                 print_counter = 0;
             }
         }
