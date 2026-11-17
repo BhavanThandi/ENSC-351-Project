@@ -1,9 +1,9 @@
 /*
  * web.h - Web and Streaming module (owner: Joban)
  *
- * Serves the webpage in src/web/static, streams hardware-encoded video, sends
- * detection boxes to the browser over a WebSocket, and receives clicks and
- * mode changes back.
+ * Serves the webpage in src/web/static, forwards the camera's MJPEG stream (from a
+ * GStreamer pipeline) and the detection boxes to the browser over a WebSocket, and
+ * receives clicks and mode changes back. Clicks are matched to people here (click_match.c).
  */
 #ifndef WEB_WEB_H
 #define WEB_WEB_H

@@ -74,6 +74,7 @@ add_library(robot_web STATIC
     src/web/click_match.c
     src/web/mjpeg_parser.c
     src/web/video_stream.c
+    src/web/web_auth.c
     src/web/web_messages.c)
 find_package(PkgConfig REQUIRED)
 
@@ -146,6 +147,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_click_match tests/test_click_match.c)
     target_link_libraries(test_click_match PRIVATE robot_web)
     add_test(NAME click_match COMMAND test_click_match)
+
+    add_executable(test_web_auth tests/test_web_auth.c)
+    target_link_libraries(test_web_auth PRIVATE robot_web)
+    add_test(NAME web_auth COMMAND test_web_auth)
 
     add_executable(test_video_stream tests/test_video_stream.c)
     target_link_libraries(test_video_stream PRIVATE robot_web)

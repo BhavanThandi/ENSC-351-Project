@@ -58,3 +58,7 @@ dkms.conf
 build/
 build-*/
 .vscode/
+
+# Web control token (see src/web/web_auth.h). Never commit a real one.
+web_token
+web_token_test_*
