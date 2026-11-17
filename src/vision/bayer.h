@@ -19,4 +19,13 @@
  */
 void bayer_rggb8_to_gray(const uint8_t *raw, int width, int height, uint8_t *gray);
 
+/*
+ * Shrink the raw frame to an RGB888 picture of out_w x out_h pixels (3 bytes
+ * per pixel, R first, row by row, no padding). Each output pixel takes the
+ * colour of one 2x2 Bayer block, so the picture is not white-balanced (it
+ * leans green).
+ */
+void bayer_rggb8_to_rgb_scaled(const uint8_t *raw, int width, int height,
+                               uint8_t *rgb, int out_w, int out_h);
+
 #endif /* VISION_BAYER_H */

@@ -109,6 +109,14 @@ int main(void)
     CHECK(b.offset_x > 0.2f && b.offset_x < 0.4f);
     CHECK(b.distance_m > 0.0f && b.distance_m < 50.0f);
 
+    /* The video stream gets the picture: a white scene is white, and the frame
+     * number is one Behaviour has already seen or is about to. */
+    uint8_t *stream = malloc(VISION_STREAM_BYTES);
+    uint32_t stream_frame = vision_copy_latest_frame(stream);
+    CHECK(stream_frame >= b.frame);
+    CHECK(stream[0] == 255 && stream[1] == 255 && stream[2] == 255);
+    free(stream);
+
     vision_to_web_t w;
     uint32_t seq = 0;
     CHECK(mailbox_read_latest(&to_web, &w, &seq, NULL));
@@ -118,6 +126,10 @@ int main(void)
     seq = 0;
     CHECK(mailbox_read_latest(&to_reid, &r, &seq, NULL));
     CHECK(r.count == 1 && r.people[0].box.id == 1 && r.target_id == 1);
+    /* Re-ID also gets a picture of the person. */
+    CHECK(r.people[0].crop.pixels != NULL);
+    CHECK(r.people[0].crop.width > 0 && r.people[0].crop.height > 0);
+    CHECK(r.people[0].crop.stride == (uint32_t)r.people[0].crop.width * 3);
 
     /* A click on a person that does not exist is ignored. */
     web_to_vision_t c = { .frame = b.frame, .person_id = 99 };

@@ -42,6 +42,20 @@ int main(void)
     CHECK(gray[2 * W + 1] == 200);
     CHECK(gray[2 * W + 6] == 20);
 
+    /* Scaled RGB: R=40, G=100, B=60 everywhere comes out as (40, 100, 60). */
+    enum { BW = 16, BH = 12, OW = 8, OH = 6 };
+    uint8_t braw[BW * BH];
+    uint8_t rgb[OW * OH * 3];
+    for (int y = 0; y < BH; y++)
+        for (int x = 0; x < BW; x++) {
+            int even_x = (x % 2 == 0), even_y = (y % 2 == 0);
+            braw[y * BW + x] = even_y ? (even_x ? 40 : 100) : (even_x ? 100 : 60);
+        }
+    bayer_rggb8_to_rgb_scaled(braw, BW, BH, rgb, OW, OH);
+    for (int i = 0; i < OW * OH; i++) {
+        CHECK(rgb[i * 3] == 40 && rgb[i * 3 + 1] == 100 && rgb[i * 3 + 2] == 60);
+    }
+
     if (failures == 0) printf("vision bayer: all tests passed\n");
     return failures ? 1 : 0;
 }

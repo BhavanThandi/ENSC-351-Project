@@ -19,8 +19,10 @@
  */
 #include "vision/vision.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "common/module_thread.h"
 #include "common/time_util.h"
@@ -30,6 +32,7 @@
 #include "interfaces/vision_to_web.h"
 #include "interfaces/web_to_vision.h"
 #include "vision/bayer.h"
+#include "vision/crops.h"
 #include "vision/frame_source.h"
 #include "vision/geometry.h"
 #include "vision/marker.h"
@@ -41,9 +44,9 @@
 #define CAMERA_ANALOGUE_GAIN 225
 
 /* Camera focal length in pixels at 1080p, for our printed tag. Measured with
- * `marker_check <recording> <distance_m>` (about 1950 at 3.05 m). Re-check with a
+ * `marker_check <recording> <distance_m>` (1520: tape-measured at 2.0 m). Re-check with a
  * tape measure: stand at 2.0 m and vision_demo should print about 2.0 m. */
-#define FOCAL_PX 1950.0f
+#define FOCAL_PX 1520.0f
 /* Smoothing of the distance: 0..1, higher follows changes faster. */
 #define DISTANCE_ALPHA 0.3f
 /* Frames the target may be out of sight before we give up on it (3 s at 15 fps). */
@@ -63,6 +66,7 @@ static module_thread_t s_thread;
 static frame_source_t *s_source;
 static marker_detector_t *s_detector;
 static uint8_t *s_gray;
+static crops_t *s_crops;
 
 /* Find the box with this ID in boxes[]; NULL if absent. */
 static const person_box_t *find_box(const person_box_t *boxes, int n, int32_t id)
@@ -114,6 +118,33 @@ static void run_without_camera(void)
     }
 }
 
+/* The newest frame, shrunk for the video stream (see vision_copy_latest_frame). */
+static pthread_mutex_t s_stream_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t s_stream_rgb[VISION_STREAM_BYTES];
+static uint32_t s_stream_frame; /* 0 = none yet */
+
+static void publish_stream_frame(const uint8_t *raw, uint32_t frame)
+{
+    /* Convert outside the lock, so a reader never waits for the conversion. */
+    static uint8_t scratch[VISION_STREAM_BYTES];
+    bayer_rggb8_to_rgb_scaled(raw, FRAME_W, FRAME_H, scratch, VISION_STREAM_W, VISION_STREAM_H);
+    pthread_mutex_lock(&s_stream_lock);
+    memcpy(s_stream_rgb, scratch, sizeof scratch);
+    s_stream_frame = frame;
+    pthread_mutex_unlock(&s_stream_lock);
+}
+
+uint32_t vision_copy_latest_frame(uint8_t *out)
+{
+    pthread_mutex_lock(&s_stream_lock);
+    uint32_t frame = s_stream_frame;
+    if (frame != 0) {
+        memcpy(out, s_stream_rgb, sizeof s_stream_rgb);
+    }
+    pthread_mutex_unlock(&s_stream_lock);
+    return frame;
+}
+
 static void *vision_loop(void *arg)
 {
     (void)arg;
@@ -148,6 +179,7 @@ static void *vision_loop(void *arg)
 
         /* 1. Find the tags in this frame. */
         bayer_rggb8_to_gray(raw, FRAME_W, FRAME_H, s_gray);
+        publish_stream_frame(raw, frame); /* before the boxes for this frame go out */
         marker_hit_t hits[MAX_PEOPLE];
         int n_hits = marker_detect(s_detector, s_gray, FRAME_W, FRAME_H, hits, MAX_PEOPLE);
 
@@ -219,15 +251,17 @@ static void *vision_loop(void *arg)
         }
         mailbox_publish(s_io.web_out, &to_web);
 
-        /* TODO(Ishaan): fill the crops from a ring of VISION_REID_CROP_LIFETIME_FRAMES
-         *               RGB buffers (see the ownership rules in vision_to_reid.h).
-         *               Until then the crops are empty (pixels == NULL). */
+        /* Re-ID gets each box plus a small RGB crop. The crop pixels live in a ring of
+         * buffers owned by `s_crops`; see vision_to_reid.h for how long they stay valid. */
         vision_to_reid_t to_reid = { 0 };
         to_reid.frame = frame;
         to_reid.target_id = target_id;
         to_reid.count = (uint32_t)n;
+        image_crop_t crop[MAX_PEOPLE];
+        crops_fill(s_crops, frame, raw, FRAME_W, FRAME_H, boxes, n, crop);
         for (int i = 0; i < n; i++) {
             to_reid.people[i].box = boxes[i];
+            to_reid.people[i].crop = crop[i];
         }
         mailbox_publish(s_io.reid_out, &to_reid);
     }
@@ -265,7 +299,8 @@ int vision_init(const vision_io_t *io)
     }
     s_detector = marker_create(MARKER_DECIMATE);
     s_gray = malloc(FRAME_BYTES);
-    if (s_detector == NULL || s_gray == NULL) {
+    s_crops = crops_create();
+    if (s_detector == NULL || s_gray == NULL || s_crops == NULL) {
         fprintf(stderr, "[vision] init failed\n");
         vision_cleanup();
         return -1;
@@ -291,5 +326,10 @@ void vision_cleanup(void)
     s_detector = NULL;
     free(s_gray);
     s_gray = NULL;
+    crops_destroy(s_crops);
+    s_crops = NULL;
+    pthread_mutex_lock(&s_stream_lock);
+    s_stream_frame = 0;
+    pthread_mutex_unlock(&s_stream_lock);
     s_io = (vision_io_t){ 0 };
 }

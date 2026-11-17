@@ -7,6 +7,8 @@
 #ifndef VISION_VISION_H
 #define VISION_VISION_H
 
+#include <stdint.h>
+
 #include "common/mailbox.h"
 
 typedef struct {
@@ -28,5 +30,21 @@ void vision_stop(void);
 
 /* Release the camera and accelerator. Safe to call even if init failed. */
 void vision_cleanup(void);
+
+/* Size of the picture vision_copy_latest_frame() gives (for the video stream). */
+#define VISION_STREAM_W 640
+#define VISION_STREAM_H 360
+#define VISION_STREAM_BYTES (VISION_STREAM_W * VISION_STREAM_H * 3)
+
+/*
+ * Copy the newest camera frame into out, shrunk to VISION_STREAM_W x
+ * VISION_STREAM_H as RGB888 (3 bytes per pixel, R first, row by row, no padding;
+ * out must hold VISION_STREAM_BYTES). Colours are not white-balanced.
+ *
+ * Returns the frame number, numbered like vision_to_web_t.frame so the picture
+ * matches the boxes of that frame; returns 0 (out untouched) if there is no
+ * frame yet, e.g. without a camera. Safe to call from any thread.
+ */
+uint32_t vision_copy_latest_frame(uint8_t *out);
 
 #endif /* VISION_VISION_H */
