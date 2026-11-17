@@ -106,7 +106,13 @@ add_library(robot_vision STATIC
     src/vision/marker.c)
 target_link_libraries(robot_vision PUBLIC robot_apriltag)
 add_library(robot_behaviour STATIC src/behaviour/behaviour.c src/behaviour/controller.c)
-add_library(robot_web STATIC src/web/web.c)
+add_library(robot_web STATIC
+    src/web/web.c
+    src/web/click_match.c
+    src/web/mjpeg_parser.c
+    src/web/video_stream.c
+    src/web/web_auth.c
+    src/web/web_messages.c)
 find_package(PkgConfig REQUIRED)
 
 pkg_check_modules(WEBSOCKETS REQUIRED IMPORTED_TARGET libwebsockets)
@@ -204,11 +210,31 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(test_web PRIVATE robot_web)
     add_test(NAME web COMMAND test_web)
 
+    add_executable(test_mjpeg_parser tests/test_mjpeg_parser.c)
+    target_link_libraries(test_mjpeg_parser PRIVATE robot_web)
+    add_test(NAME mjpeg_parser COMMAND test_mjpeg_parser)
+
+    add_executable(test_click_match tests/test_click_match.c)
+    target_link_libraries(test_click_match PRIVATE robot_web)
+    add_test(NAME click_match COMMAND test_click_match)
+
+    add_executable(test_web_auth tests/test_web_auth.c)
+    target_link_libraries(test_web_auth PRIVATE robot_web)
+    add_test(NAME web_auth COMMAND test_web_auth)
+
+    add_executable(test_video_stream tests/test_video_stream.c)
+    target_link_libraries(test_video_stream PRIVATE robot_web)
+    add_test(NAME video_stream COMMAND test_video_stream)
+
     add_executable(test_reid tests/test_reid.c)
     target_link_libraries(test_reid PRIVATE robot_reid robot_fake)
     add_test(NAME reid COMMAND test_reid)
 
     add_test(NAME fake_demo COMMAND fake_demo 2)
+
+    # Real Web module + FAKE Vision boxes, for developing the webpage (see the file header)
+    add_executable(web_demo tests/web_demo.c)
+    target_link_libraries(web_demo PRIVATE robot_web robot_fake)
 
     add_executable(test_balance_control tests/test_balance_control.c)
     target_link_libraries(test_balance_control PRIVATE robot_balance_core)

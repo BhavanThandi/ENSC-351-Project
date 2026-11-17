@@ -175,4 +175,32 @@ The test was successfully completed on October 16, 2026.
 - Receiver: Debian VM over USB Ethernet
 - Result: Live GStreamer test pattern displayed successfully
 
-Note: This demonstrates hardware JPEG/MJPEG encoding, not H.264 encoding. The live video stream is currently separate from the robot control webpage.
+Note: This demonstrates hardware JPEG/MJPEG encoding, not H.264 encoding.
+
+### Showing the stream in the webpage
+
+The robot program's Web module connects to that stream as a TCP client (default `127.0.0.1:5000`; set `WEB_STREAM_HOST` / `WEB_STREAM_PORT` to change it), takes the newest JPEG, and pushes it to every open browser over the WebSocket. Start the GStreamer pipeline above on the board (same machine as `robot`), then open `http://192.168.7.2:8080` from the host. If the pipeline is not running the page says "no signal" and Web keeps retrying; restarting the pipeline brings the picture back by itself. Message formats are in [docs/interfaces.md](docs/interfaces.md).
+
+### Security: who can control the robot
+
+The webpage and the robot talk over a WebSocket on port 8080. Without protection, anyone on the network (or any web page open in a browser on it) could connect and drive the robot, so:
+
+- **Control needs a token.** Anyone can watch, and anyone can press **Stop** (stopping is always safe). Follow, Manual, the settings and clicking on a person need the control token, which you type into the page ("Unlock control"). The token comes from, in order: the `ROBOT_WEB_TOKEN` environment variable; a one-line file `web_token` in the folder `robot` is started from (git ignores it; or point `ROBOT_WEB_TOKEN_FILE` at another file); otherwise a random one is made up and printed on the robot's console at start-up (`[web] Control token for this run: ...`). A chosen token must be 8-64 characters. The token is never stored in git and never logged.
+- **Only the robot's own page can open the WebSocket.** A page from any other website is refused (the browser's `Origin` must match the address you used to open the robot's page).
+- **Fail-safe:** only an unlocked browser keeps the robot's "someone is there" heartbeat alive, and the robot stops when the last unlocked browser disconnects. A reloaded page does not silently resume Follow.
+- **Limit who can reach it:** `WEB_BIND=<interface or IP>` makes the server listen on that network only, e.g. `WEB_BIND=usb0` (or `192.168.7.2`) for just the USB link to the host. If it matches no interface the robot refuses to start rather than listening everywhere.
+- **Known limits:** the page and WebSocket are plain HTTP/`ws://`, so on a shared Wi-Fi network the token could be read by someone else on it; use the USB link or a private hotspot. Anyone who can reach the port can keep sending STOP, or fill the 8 connection slots; that is a nuisance, not a danger.
+
+### Developing the webpage on the host (fake boxes)
+
+`web_demo` (host build only) runs the real Web module with **simulated** detection boxes (the fake scene from `fake/`). It does not start `robot`, Behaviour, Balance, the controller or any motor; it only prints the clicks and mode changes it would send on. It prints the control token on start (or set `ROBOT_WEB_TOKEN`). Like `robot`, it serves `static/` from the folder it is started in, so start it from `src/web`:
+
+```sh
+cmake -S . -B build-host
+cmake --build build-host --target web_demo
+# optional picture: a GStreamer test pattern on the host
+gst-launch-1.0 videotestsrc is-live=true ! video/x-raw,width=640,height=480,framerate=15/1 ! videoconvert ! jpegenc ! multipartmux ! tcpserversink host=127.0.0.1 port=5000 sync=false &
+cd src/web && ../../build-host/web_demo        # then open http://localhost:8080/?demo=1
+```
+
+Open the page with `?demo=1` (the address `web_demo` prints). The page then shows a "SIMULATED DATA" banner, "SIMULATED DETECTIONS" on the picture and "receiving SIMULATED detections" in the status panel, so fake boxes cannot be mistaken for real ones. If you open `src/web/static/index.html` straight from disk, with no program running, the page animates fake boxes from `mock.js` and labels them the same way. When the page is served by `robot` (without `?demo`) every box, status and picture comes from the robot.

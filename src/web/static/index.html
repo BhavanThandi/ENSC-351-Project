@@ -9,23 +9,44 @@
 <body>
   <h1>Self-balancing robot</h1>
 
+  <!-- shown when the detections are simulated (see app.js: demoMode) -->
+  <div id="demo-banner" hidden>SIMULATED DATA: the boxes below are fake demo detections, not real people</div>
+
   <div id="view">
-    <!-- TODO(Joban): hardware-encoded H.264 stream goes here -->
-    <video id="video" autoplay muted playsinline></video>
+    <!-- camera frames arrive over the WebSocket as JPEGs and are drawn here -->
+    <canvas id="video"></canvas>
     <!-- detection boxes are drawn on this transparent layer; click a person to follow them -->
     <canvas id="overlay"></canvas>
   </div>
 
   <div id="controls">
-    <button id="mode-follow" data-mode="FOLLOW">Follow</button>
-    <button id="mode-manual" data-mode="MANUAL">Manual</button>
+    <button id="mode-follow" data-mode="FOLLOW" disabled>Follow</button>
+    <button id="mode-manual" data-mode="MANUAL" disabled>Manual</button>
     <button id="mode-stop" data-mode="STOP">Stop</button>
-    <label>Distance (m) <input id="set-distance" type="number" value="1.5" min="0.5" max="5" step="0.1"></label>
-    <label>Person height (m) <input id="person-height" type="number" value="1.7" min="1.0" max="2.2" step="0.05"></label>
+    <label>Distance (m) <input id="set-distance" type="number" value="1.5" min="0.5" max="5" step="0.1" disabled></label>
+    <label>Person height (m) <input id="person-height" type="number" value="1.7" min="1.0" max="2.2" step="0.05" disabled></label>
   </div>
 
-  <div id="status">connecting...</div>
+  <!-- Anyone can watch and press Stop; Follow, Manual, the settings and clicking on a person need the
+       control token (printed on the robot's console, or set with ROBOT_WEB_TOKEN). -->
+  <div id="unlock">
+    <label>Control token <input id="token" type="password" autocomplete="off" spellcheck="false"></label>
+    <button id="unlock-btn" type="button">Unlock control</button>
+    <span id="unlock-state" class="bad">locked: view only (Stop always works)</span>
+  </div>
 
+  <dl id="status-panel">
+    <dt>Connection</dt><dd id="st-connection">connecting...</dd>
+    <dt>Robot mode</dt><dd id="st-mode">-</dd>
+    <dt>Follow distance</dt><dd id="st-distance">-</dd>
+    <dt>Person height</dt><dd id="st-height">-</dd>
+    <dt>Target</dt><dd id="st-target">-</dd>
+    <dt>Vision</dt><dd id="st-vision">-</dd>
+    <dt>Camera</dt><dd id="st-video">-</dd>
+    <dt>Browsers</dt><dd id="st-clients">-</dd>
+  </dl>
+
+  <script src="mock.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

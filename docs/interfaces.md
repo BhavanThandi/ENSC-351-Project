@@ -122,20 +122,42 @@ One comparison result: `frame`, `person_id` (the detection compared), `target_id
 
 The controller always overrides following. Behaviour stops the robot if `connected` is false or `timestamp_ns` gets too old. The controller code lives in `src/behaviour/controller.c`.
 
-## Browser ↔ robot messages (proposal, owner: Joban)
+## Browser ↔ robot messages (owner: Joban)
 
-JSON over a WebSocket. These mirror the C structs; adjust as the web module takes shape.
+One WebSocket (`/ws`, protocol `robot-protocol`) on port 8080. The robot pushes `boxes`, `status` and camera frames; the browser sends `auth`, `settings` (also every 500 ms as the heartbeat, once unlocked) and `click`.
+
+**Who may control the robot:** anyone can connect and watch, and anyone can send `STOP`. The browser must send the control token with `auth` before the robot obeys `settings` (other than STOP) or `click`, and only an unlocked browser counts for the heartbeat and for the "stop when the last controlling browser leaves" rule. See the README ("Security").
 
 ```json
 { "type": "boxes", "frame": 1234, "target_id": 1,
   "boxes": [ { "id": 1, "x": 0.41, "y": 0.12, "w": 0.18, "h": 0.70 } ] }
 
+{ "type": "status", "mode": "FOLLOW", "set_distance_m": 1.5, "person_height_m": 1.7,
+  "target_id": 1, "vision": true, "video": true, "clients": 1 }
+
+{ "type": "auth", "token": "<the control token>" }      browser -> robot
+{ "type": "auth", "ok": true }                          robot -> browser (false = refused)
+
 { "type": "click", "frame": 1228, "x": 0.52, "y": 0.44 }
 
 { "type": "settings", "mode": "FOLLOW", "set_distance_m": 1.5, "person_height_m": 1.7 }
-
-{ "type": "status", "mode": "FOLLOW", "tilt_deg": 1.2, "distance_m": 2.3, "battery_v": 11.4, "target_id": 1 }
 ```
+
+- `boxes` is a copy of `vision_to_web_t`. Web reads Vision's newest message up to 30 times a second and sends it on, so a browser sees at most 30 `boxes` messages a second (a slow browser only gets the newest).
+- `status` only contains values Web really has: the mode and settings it holds, `target_id` and `vision` from `vision_to_web_t`, `video` (camera frames are arriving), and `clients` (open browsers). `vision` is true only while boxes keep arriving (the last one is under 1 s old); when Vision goes quiet it turns false, `target_id` becomes -1, and the page hides the old boxes. It is sent when something changes. There is no `tilt_deg`, `distance_m` or `battery_v`: Web has no interface for them yet (see below).
+- `auth`: the robot answers `{"type":"auth","ok":true|false}`. Five wrong tokens on one connection close it; ten in a row from anywhere disable unlocking for 30 s. The token is never logged. At most 8 browsers can be connected at once.
+- `settings` from a browser that has not unlocked control is ignored, except `"mode": "STOP"`, which is always obeyed (its other fields are ignored).
+- `click`: `frame` is the Vision frame number of the picture the user was looking at. Web checks the click against that frame's boxes (it keeps the last 64 messages, about 2 s at 30 per second), accepting a stored frame up to 3 frame numbers away. A hit becomes a `web_to_vision_t`; a miss, a malformed click, or a click while Vision is silent, is dropped and nothing is published. The page highlights the clicked person as "selecting" until `target_id` confirms it.
+- **Camera frames** are WebSocket *binary* messages: 4 bytes (big-endian) with the Vision frame number Web had when the picture arrived, then one complete JPEG. A slow browser gets only the newest frame.
+
+### Camera stream (GStreamer → Web)
+
+Web reads the camera as an MJPEG stream from a GStreamer pipeline ending in `multipartmux ! tcpserversink` (the test pipeline in the README), by default `127.0.0.1:5000` (`WEB_STREAM_HOST` / `WEB_STREAM_PORT` override it). Web only reads the stream; it reconnects by itself if the pipeline restarts. JPEGs larger than 512 KB are dropped (and logged once per connection). **Not decided yet (needs Ishaan):** which process owns the camera and starts that pipeline, since Vision needs the same frames for detection.
+
+### Open items
+
+- **Video ↔ frame sync.** The JPEG stream carries no Vision frame number, so Web tags each picture with the newest Vision frame it had when the picture arrived. That is only approximate. If Vision can embed its frame number in the stream, Web should use that.
+- **Status values Web can't see yet.** Showing tilt, measured distance or battery needs more mailboxes into Web (`balance_to_behaviour_t`, `vision_to_behaviour_t`) or new interfaces. Battery has no source at all. Not added until the team agrees it is needed.
 
 ## Fake data
 
