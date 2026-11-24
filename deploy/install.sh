@@ -32,7 +32,7 @@ fi
 mkdir -p "$DEST"
 systemctl stop robot 2>/dev/null || true
 install -m 755 "$HERE/robot" "$DEST/robot"
-for tool in balance_hwcheck balance_demo controller_demo vision_demo voice_demo; do
+for tool in balance_hwcheck balance_demo controller_demo vision_demo marker_check voice_demo; do
     if [ -f "$HERE/$tool" ]; then
         install -m 755 "$HERE/$tool" "$DEST/$tool"
     fi
