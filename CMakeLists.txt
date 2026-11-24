@@ -208,6 +208,11 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(test_vision_e2e PRIVATE robot_vision_testclip)
     add_test(NAME vision_e2e COMMAND test_vision_e2e)
 
+    # Vision keeps publishing when the camera fails, and reopens it
+    add_executable(test_vision_recover tests/test_vision_recover.c)
+    target_link_libraries(test_vision_recover PRIVATE robot_vision_testclip)
+    add_test(NAME vision_recover COMMAND test_vision_recover)
+
     add_executable(test_vision_crops tests/test_vision_crops.c)
     target_link_libraries(test_vision_crops PRIVATE robot_vision)
     add_test(NAME vision_crops COMMAND test_vision_crops)

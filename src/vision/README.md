@@ -40,10 +40,10 @@ The AprilTag library is in `third_party/apriltag` (BSD 2-Clause, University of M
 
 ## The tag
 
-- Family **tag36h11**. Give each person a **different ID** (0, 1, 2, ...): Vision uses the ID to recognise the target when it comes back into view. With the same ID on two people, Vision can mistake the other person for the target while the target is out of sight.
+- Family **tag36h11**. **Give every person a different tag ID** (0, 1, 2, ...). Vision uses the ID to recognise the target when it comes back into view, so two people with the same ID can be mixed up: whenever the target is not detected (even for one frame) and the other person shows up as a new box, Vision can give them the target's ID, and from then on the robot follows the wrong person.
 - Print `tag36_11_00000.png` (ID 0; `..._00001.png` is ID 1, and so on) from <https://github.com/AprilRobotics/apriltag-imgs> (folder `tag36h11`), enlarged **without smoothing** so the squares stay sharp.
 - The black square must be **12.7 cm (5 in)** wide. `MARKER_TAG_SIZE_M` in `marker.h` is that size; if you print a different size, change it and recalibrate.
-- Stick it flat on stiff card, facing the camera, with a white border around it, and wear it on the chest (Re-ID's crop is the torso below it).
+- Stick it flat on stiff card, facing the camera, and wear it on the chest (Re-ID's crop is the torso below it). Leave **at least 1.6 cm of extra white** around the tag's own white border (one more cell of the tag's grid; the synthetic clips have this). A print trimmed right at the tag's border is harder to find, worst at 3 m.
 
 ## Running on the board
 
@@ -67,7 +67,8 @@ Vision sets the sensor's exposure (800) and analogue gain (225) itself, because 
 
 ### Without a camera
 
-- **A PC, or the board before `beagle-camera-setup`:** `robot` still starts; Vision prints a warning and publishes "no target" at 15 Hz.
+- **A PC, or the board before `beagle-camera-setup`:** `robot` still starts; Vision prints a warning and publishes "no target" at 15 Hz. It looks for the camera every 2 s and starts working when it appears.
+- **The camera fails while running:** Vision logs it once, closes the camera and does the same (no target at 15 Hz, retry every 2 s). If the camera is only late (no frame for 200 ms), Vision publishes "not seen" for the last frame number until frames come back. Either way it never goes silent, and `vision_copy_latest_frame()` returns 0 while there is no camera.
 - **Play a recording instead:** `VISION_RAW_FILE=clip.raw ./build/vision_demo 10`. A recording is raw 8-bit RGGB 1920x1080 frames, made on the board with
   `v4l2-ctl -d /dev/video-imx219-cam0 --set-fmt-video=width=1920,height=1080,pixelformat=RGGB --stream-mmap --stream-count=150 --stream-to=/tmp/clip.raw`.
   A `VISION_RAW_FILE` that can't be opened is an error.
@@ -101,13 +102,13 @@ uint32_t frame = vision_copy_latest_frame(rgb);   /* 0 = no frame yet */
 
 ## Distance
 
-Distance = `FOCAL_PX` x tag size / tag side in pixels. The side is measured along the tag's edges (from its four corners), not from its upright box, so a tag turned in the image reads the same distance. If the tag is turned away from the camera, the longer pair of opposite edges is used. The result is smoothed (`DISTANCE_ALPHA` 0.3 in `vision.c`), so it takes 3 or 4 frames to catch up after a quick move.
+Distance = `FOCAL_PX` x tag size / tag side in pixels. The side is measured along the tag's edges (from its four corners), not from its upright box, so a tag turned in the image reads the same distance. If the tag is turned away from the camera about one axis (the person turning, or the tag tilted back), the longer pair of opposite edges keeps its length and is used. Turned about both axes, both pairs are shorter and the distance reads too far, by about 1 / cos of the smaller angle (4% at 15 degrees, 15% at 30). The result is smoothed (`DISTANCE_ALPHA` 0.3 in `vision.c`): after a quick move it takes about 9 frames (1 s on the board) to get within 5% of the new distance. A target that was out of sight for more than 3 frames starts with a fresh, unsmoothed distance.
 
-On synthetic clips Vision reads 1.0, 2.0 and 3.0 m to within 0.3% (also for a tag turned 45 degrees). On the real camera it read 2.05 m at a tape-measured 2.0 m.
+On synthetic clips Vision reads 1.0, 2.0 and 3.0 m to within 0.3% (also for a tag turned 45 degrees). On the real camera it read 2.05 m at a tape-measured 2.0 m (with the old box-height measure).
 
 ### Calibrating
 
-`FOCAL_PX` (in `frame_source.h`) is **1520**, measured with a tape measure at 2.0 m. To redo it: record a clip with the tag still at a measured distance, then
+`FOCAL_PX` (in `frame_source.h`) is **1520**, measured with a tape measure at 2.0 m, back when distance used the tag's box height. For an upright tag facing the camera the side length is the same, but **re-check it** with `marker_check` (below, now using the side length) at 2.0 m. To redo it: record a clip with the tag still at a measured distance, then
 
 ```sh
 ./marker_check clip.raw 2.0 4
@@ -128,4 +129,4 @@ Each person's crop is their torso, not the tag (all tags look the same to a colo
 - **Person detection** (TI Edge AI) is blocked: the board runs the plain BeagleBoard Debian image, which has no TI software.
 - **Crops are not white-balanced** (they look green). The torso region assumes the tag is worn on the chest; a tag held in the hand gives a crop of whatever is below it.
 - **Tested only on synthetic clips** since these changes: the distance from the tag's edges, the torso crops and finding the target again by its tag code need a check with the real camera (blur when walking, exposure, a real print).
-- **Two people with the same tag ID:** while the target is out of sight, if the other person leaves the picture and comes back first, Vision takes them for the target. Give everyone a different ID.
+- **Two people with the same tag ID** can be mixed up (see "The tag"), and Vision then stays on the wrong person. Give every person a different tag ID.

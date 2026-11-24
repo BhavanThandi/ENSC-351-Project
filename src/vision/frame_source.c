@@ -201,7 +201,7 @@ static int next_from_file(frame_source_t *fs, const uint8_t **raw)
 {
     /* Pace like the real camera (unless asked to play as fast as possible). */
     if (fs->rate_hz > 0) {
-        struct timespec ts = { 0, 1000000000L / fs->rate_hz };
+        struct timespec ts = { 1 / fs->rate_hz, (1000000000L / fs->rate_hz) % 1000000000L };
         nanosleep(&ts, NULL);
     }
 

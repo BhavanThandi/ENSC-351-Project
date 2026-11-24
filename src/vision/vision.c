@@ -12,17 +12,23 @@
  * VISION_RAW_FILE names a raw recording - that file played in a loop, so the
  * module can be run on a PC without a camera.
  *
- * If there's no camera (a PC, or the board before beagle-camera-setup) and no
- * recording, Vision prints a warning and runs without vision: it keeps
- * publishing "no target" so the rest of `robot` still starts and runs.
- * A VISION_RAW_FILE that can't be opened is still an error.
+ * Vision never stops publishing while its thread runs:
+ *   - No camera (a PC, or the board before beagle-camera-setup): a warning,
+ *     then "no target" at 15 Hz while it tries to open the camera every 2 s.
+ *   - The camera fails mid-run: logged once, the camera is closed, and Vision
+ *     carries on as if there were none (and so reopens it when it can).
+ *   - The camera is late (no frame for 200 ms): "not seen" for the newest
+ *     frame number, once per 200 ms, until frames come back.
+ * A VISION_RAW_FILE that can't be opened at start-up is still an error.
  */
 #include "vision/vision.h"
 
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "common/module_thread.h"
 #include "common/time_util.h"
@@ -46,8 +52,12 @@
 /* FOCAL_PX (the camera's focal length in pixels) is in frame_source.h. */
 /* Smoothing of the distance: 0..1, higher follows changes faster. */
 #define DISTANCE_ALPHA 0.3f
-/* Frames the target may be out of sight before we give up on it (3 s at 15 fps). */
+/* Frames the target may be out of sight before we give up on it (about 5 s at
+ * the board's 9 frames per second; 3 s at the camera's full 15). */
 #define TARGET_LOST_FRAMES 45
+/* A target out of sight longer than this many frames gets a fresh distance
+ * (no smoothing from before) when it is seen again. */
+#define DIST_STALE_FRAMES 3
 /* Detector resolution: 1.0 = full (slow), 2.0 = half, 4.0 = quarter.
  * On the board: 2.0 takes 264 ms per frame, 4.0 takes 83 ms and finds the tag
  * just as often at 3 m. */
@@ -56,6 +66,8 @@
 #define REID_MAX_MATCH_AGE 4u
 /* How often "no target" is published when running without a camera. */
 #define NO_CAMERA_RATE_HZ 15
+/* How often to try opening the camera again when there is none. */
+#define CAMERA_RETRY_MS 2000
 
 static vision_io_t s_io;
 static module_thread_t s_thread;
@@ -104,37 +116,67 @@ static int32_t biggest_box_id(const person_box_t *boxes, int n)
     return boxes[best].id;
 }
 
-/* No camera: publish "nobody there" at the camera's rate so Behaviour, Web and
- * Re-ID still get regular (state) updates, like the original stub. */
-static void run_without_camera(void)
+/* "Nobody seen" for this frame number: no boxes, target not detected. Sent
+ * while there is no camera, and while the camera is late, so Behaviour, Web
+ * and Re-ID still get regular (state) updates and can tell Vision is alive. */
+static void publish_empty(uint32_t frame, int32_t target_id)
 {
-    periodic_timer_t timer;
-    periodic_timer_init(&timer, NO_CAMERA_RATE_HZ);
+    vision_to_behaviour_t to_behaviour = { 0 };
+    to_behaviour.frame = frame;
+    to_behaviour.target_id = target_id;
+    mailbox_publish(s_io.behaviour_out, &to_behaviour);
 
-    for (uint32_t frame = 1; module_thread_should_run(&s_thread); frame++) {
-        vision_to_behaviour_t to_behaviour = { 0 };
-        to_behaviour.frame = frame;
-        to_behaviour.target_id = PERSON_ID_NONE;
-        mailbox_publish(s_io.behaviour_out, &to_behaviour);
+    vision_to_web_t to_web = { 0 };
+    to_web.frame = frame;
+    to_web.target_id = target_id;
+    mailbox_publish(s_io.web_out, &to_web);
 
-        vision_to_web_t to_web = { 0 };
-        to_web.frame = frame;
-        to_web.target_id = PERSON_ID_NONE;
-        mailbox_publish(s_io.web_out, &to_web);
+    vision_to_reid_t to_reid = { 0 };
+    to_reid.frame = frame;
+    to_reid.target_id = target_id;
+    mailbox_publish(s_io.reid_out, &to_reid);
+}
 
-        vision_to_reid_t to_reid = { 0 };
-        to_reid.frame = frame;
-        to_reid.target_id = PERSON_ID_NONE;
-        mailbox_publish(s_io.reid_out, &to_reid);
+/* Where frames come from: the recording named by VISION_RAW_FILE (NULL = the
+ * camera), and its playback speed from VISION_RAW_FPS (-1 = default). */
+static char *s_recording;
+static int s_recording_fps = -1;
 
-        periodic_timer_wait(&timer);
+/* Open the recording or the camera. quiet: if it isn't there at all (no file,
+ * no camera device), return NULL without printing anything, for the retries
+ * every CAMERA_RETRY_MS. */
+static frame_source_t *open_source(bool quiet)
+{
+    if (s_recording != NULL) {
+        if (quiet && access(s_recording, R_OK) != 0) {
+            return NULL;
+        }
+        frame_source_t *fs = frame_source_open_file(s_recording);
+        if (fs != NULL && s_recording_fps >= 0) {
+            frame_source_set_rate(fs, s_recording_fps);
+        }
+        return fs;
     }
+    if (quiet && access(CAMERA_DEVICE, F_OK) != 0) {
+        return NULL;
+    }
+    /* The sensor forgets its exposure/gain after every camera setup. */
+    camera_set_exposure_gain(CAMERA_SUBDEV, CAMERA_EXPOSURE, CAMERA_ANALOGUE_GAIN);
+    return frame_source_open_camera(CAMERA_DEVICE);
 }
 
 /* The newest frame, shrunk for the video stream (see vision_copy_latest_frame). */
 static pthread_mutex_t s_stream_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t s_stream_rgb[VISION_STREAM_BYTES];
 static uint32_t s_stream_frame; /* 0 = none yet */
+
+/* No camera any more: vision_copy_latest_frame() returns 0 ("no signal"). */
+static void clear_stream_frame(void)
+{
+    pthread_mutex_lock(&s_stream_lock);
+    s_stream_frame = 0;
+    pthread_mutex_unlock(&s_stream_lock);
+}
 
 static void publish_stream_frame(const uint8_t *raw, uint32_t frame)
 {
@@ -162,11 +204,6 @@ static void *vision_loop(void *arg)
 {
     (void)arg;
 
-    if (s_source == NULL) {
-        run_without_camera();
-        return NULL;
-    }
-
     tracker_t tracker;
     tracker_init(&tracker);
     dist_filter_t dist;
@@ -178,19 +215,76 @@ static void *vision_loop(void *arg)
      * track ID handed out after the target was last seen. */
     int32_t target_tag = -1;
     int32_t new_since = 1;
-    uint32_t frame = 0;
+    uint32_t frame = 0; /* keeps counting through camera outages, never goes back */
     uint32_t click_seq = 0;
     uint32_t reid_seq = 0;
 
+    /* Camera trouble. Each problem is logged once, and so is the recovery. */
+    bool camera_down = (s_source == NULL); /* no camera now, or it failed */
+    bool stalled = false;                  /* the camera is open but late */
+    uint64_t next_retry_ms = time_now_ms() + CAMERA_RETRY_MS;
+    periodic_timer_t no_camera_timer;
+    periodic_timer_init(&no_camera_timer, NO_CAMERA_RATE_HZ);
+
     while (module_thread_should_run(&s_thread)) {
+        if (s_source == NULL) {
+            /* No camera: "nobody there" at the camera's rate; try to open it
+             * every CAMERA_RETRY_MS. */
+            publish_empty(++frame, PERSON_ID_NONE);
+            if (time_now_ms() >= next_retry_ms) {
+                next_retry_ms = time_now_ms() + CAMERA_RETRY_MS;
+                s_source = open_source(true);
+            }
+            if (s_source == NULL) {
+                periodic_timer_wait(&no_camera_timer);
+            }
+            continue;
+        }
+
         const uint8_t *raw = NULL;
         int rc = frame_source_next(s_source, &raw);
         if (rc > 0) {
-            continue; /* no frame yet; check for a stop request and wait again */
+            /* Nothing for 200 ms. Say "not seen" (same target, the tracker
+             * untouched: no frame came) so everyone knows Vision is alive. */
+            if (!stalled) {
+                fprintf(stderr, "[vision] camera is late (no frame for 200 ms); "
+                                "publishing \"not seen\" until frames come back\n");
+                stalled = true;
+            }
+            publish_empty(frame, target_id);
+            continue;
         }
         if (rc < 0) {
-            fprintf(stderr, "[vision] camera failed, stopping vision\n");
-            break;
+            /* Hard failure: close the camera and carry on as if there were none. */
+            if (!camera_down) {
+                fprintf(stderr, "[vision] camera failed; publishing \"no target\" and trying to "
+                                "reopen it every %d s\n", CAMERA_RETRY_MS / 1000);
+                camera_down = true;
+            }
+            frame_source_close(s_source);
+            s_source = NULL;
+            stalled = false;
+            clear_stream_frame();
+            /* Whoever was in view is gone; keep the IDs counting up so an old ID
+             * is never handed to someone new. */
+            int32_t next_id = tracker.next_id;
+            tracker_init(&tracker);
+            tracker.next_id = next_id;
+            target_id = PERSON_ID_NONE;
+            target_tag = -1;
+            frames_lost = 0;
+            dist_filter_reset(&dist);
+            next_retry_ms = time_now_ms() + CAMERA_RETRY_MS;
+            periodic_timer_init(&no_camera_timer, NO_CAMERA_RATE_HZ);
+            continue;
+        }
+        if (camera_down) {
+            fprintf(stderr, "[vision] camera frames are arriving; vision running\n");
+            camera_down = false;
+        }
+        if (stalled) {
+            fprintf(stderr, "[vision] camera frames are arriving again\n");
+            stalled = false;
         }
         frame++;
 
@@ -261,6 +355,12 @@ static void *vision_loop(void *arg)
         const person_box_t *target = (target_id != PERSON_ID_NONE) ? find_box(boxes, n, target_id) : NULL;
         const marker_hit_t *target_hit = (target != NULL) ? hit_for_box(hits, n_hits, target) : NULL;
         if (target != NULL) {
+            if (frames_lost > DIST_STALE_FRAMES) {
+                /* Back after a while (by the tracker, the tag code or Re-ID): they
+                 * may have moved, so start the distance afresh instead of easing
+                 * out of the old value. */
+                dist_filter_reset(&dist);
+            }
             frames_lost = 0;
             target_tag = (target_hit != NULL) ? target_hit->tag_id : -1;
             new_since = tracker.next_id;
@@ -330,27 +430,35 @@ int vision_init(const vision_io_t *io)
 
     const char *recording = getenv("VISION_RAW_FILE");
     if (recording != NULL && recording[0] != '\0') {
-        s_source = frame_source_open_file(recording);
+        s_recording = strdup(recording);
+        /* VISION_RAW_FPS: playback speed (default the camera's 15; 0 = as fast as possible). */
+        const char *fps = getenv("VISION_RAW_FPS");
+        if (fps != NULL && fps[0] != '\0') {
+            char *end = NULL;
+            long v = strtol(fps, &end, 10);
+            if (end == fps || *end != '\0' || v < 0 || v > 1000) {
+                fprintf(stderr, "[vision] ignoring VISION_RAW_FPS=%s (want 0..1000; 0 = as fast "
+                                "as possible); playing at %d frames per second\n",
+                        fps, FRAME_RATE_HZ);
+            } else {
+                s_recording_fps = (int)v;
+            }
+        }
+        s_source = (s_recording != NULL) ? open_source(false) : NULL;
         if (s_source == NULL) {
             fprintf(stderr, "[vision] init failed: can't play VISION_RAW_FILE=%s\n", recording);
             vision_cleanup();
             return -1;
         }
-        /* VISION_RAW_FPS: playback speed (default the camera's 15; 0 = as fast as possible). */
-        const char *fps = getenv("VISION_RAW_FPS");
-        if (fps != NULL && fps[0] != '\0') {
-            frame_source_set_rate(s_source, atoi(fps));
-        }
     } else {
-        /* The sensor forgets its exposure/gain after every camera setup. */
-        camera_set_exposure_gain(CAMERA_SUBDEV, CAMERA_EXPOSURE, CAMERA_ANALOGUE_GAIN);
-        s_source = frame_source_open_camera(CAMERA_DEVICE);
+        s_source = open_source(false);
         if (s_source == NULL) {
+            /* Not an error: Vision publishes "no target" and keeps looking for
+             * the camera every CAMERA_RETRY_MS (see vision_loop). */
             fprintf(stderr, "[vision] WARNING: no camera at %s; running WITHOUT vision "
-                            "(Behaviour will never see a target). On the board, run "
+                            "until it appears (Behaviour sees no target). On the board, run "
                             "beagle-camera-setup; on a PC, set VISION_RAW_FILE to a recording.\n",
                     CAMERA_DEVICE);
-            return 0;
         }
     }
     s_detector = marker_create(MARKER_DECIMATE);
@@ -384,8 +492,9 @@ void vision_cleanup(void)
     s_gray = NULL;
     crops_destroy(s_crops);
     s_crops = NULL;
-    pthread_mutex_lock(&s_stream_lock);
-    s_stream_frame = 0;
-    pthread_mutex_unlock(&s_stream_lock);
+    free(s_recording);
+    s_recording = NULL;
+    s_recording_fps = -1;
+    clear_stream_frame();
     s_io = (vision_io_t){ 0 };
 }

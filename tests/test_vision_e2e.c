@@ -2,7 +2,7 @@
  * End-to-end test of the Vision module on synthetic clips (src/vision/tools/test_clip.h).
  *
  * Each case writes a scripted clip to a temp folder, runs the real Vision
- * module on it (VISION_RAW_FILE, played as fast as possible), and checks every
+ * module on it (VISION_RAW_FILE, played at 50 frames a second), and checks every
  * frame's messages to Behaviour, Web and Re-ID against what the clip shows:
  *   approach - nothing seen while the tag is absent; then one stable ID, and
  *              the distance at 1.0, 2.0, 3.0 and 1.5 m within 5%
@@ -80,6 +80,21 @@ typedef void (*on_frame_fn)(const vision_to_web_t *w, int clip_frame);
 /* Called for every new Re-ID message while its crop pixels are valid. May be NULL. */
 typedef void (*on_reid_fn)(const vision_to_reid_t *r, run_t *run);
 
+/* Playback speed. Vision sleeps 1/PLAYBACK_FPS s after publishing each frame,
+ * before reading the next, so the test always has that long to read the
+ * messages (and click or answer like Re-ID) before the next frame is made,
+ * even on a busy machine or under ASan. */
+#define PLAYBACK_FPS "50"
+
+static void destroy_mailboxes(void)
+{
+    mailbox_destroy(&s_click);
+    mailbox_destroy(&s_reid_in);
+    mailbox_destroy(&s_beh);
+    mailbox_destroy(&s_web);
+    mailbox_destroy(&s_reid_out);
+}
+
 /* Write the script's clip, run Vision over it once and record what it publishes. */
 static void run_script(int script, run_t *run, on_frame_fn on_frame, on_reid_fn on_reid)
 {
@@ -93,7 +108,7 @@ static void run_script(int script, run_t *run, on_frame_fn on_frame, on_reid_fn 
     snprintf(path, sizeof path, "%s/%s.raw", s_dir, clip_script_name(script));
     CHECK(clip_write_script(path, script) == 0);
     setenv("VISION_RAW_FILE", path, 1);
-    setenv("VISION_RAW_FPS", "0", 1);
+    setenv("VISION_RAW_FPS", PLAYBACK_FPS, 1);
 
     mailbox_init(&s_click, sizeof(web_to_vision_t));
     mailbox_init(&s_reid_in, sizeof(reid_to_vision_t));
@@ -104,15 +119,24 @@ static void run_script(int script, run_t *run, on_frame_fn on_frame, on_reid_fn 
         .click_in = &s_click, .reid_in = &s_reid_in, .behaviour_out = &s_beh,
         .web_out = &s_web, .reid_out = &s_reid_out,
     };
-    CHECK(vision_init(&io) == 0);
+    if (vision_init(&io) != 0) {
+        printf("FAIL %s:%d: vision_init failed for %s\n", __FILE__, __LINE__, path);
+        failures++;
+        destroy_mailboxes();
+        unlink(path);
+        return;
+    }
     CHECK(vision_start() == 0);
 
     /* Vision frame N shows clip frame N-1. Poll every millisecond until the
-     * last clip frame has been published (the clip then starts again). */
+     * last clip frame has been published (the clip then starts again).
+     * Vision publishes Behaviour, Web, then Re-ID; read them the other way
+     * round, so having read a frame's Web message means its Behaviour message
+     * is already there. */
     uint32_t beh_seq = 0, web_seq = 0, reid_seq = 0;
     bool got_beh[MAX_FRAMES] = { false };
     uint32_t last_web = 0;
-    for (int waited = 0; waited < 30000 && last_web < (uint32_t)run->frames; waited++) {
+    for (int waited = 0; waited < 60000 && last_web < (uint32_t)run->frames; waited++) {
         /* Re-ID first: its crop pixels only live for a few frames. */
         vision_to_reid_t r;
         if (mailbox_read_latest(&s_reid_out, &r, &reid_seq, NULL) && r.frame >= 1 &&
@@ -120,15 +144,16 @@ static void run_script(int script, run_t *run, on_frame_fn on_frame, on_reid_fn 
             on_reid(&r, run);
             run->reid_msgs++;
         }
+        vision_to_web_t w;
+        bool new_web = mailbox_read_latest(&s_web, &w, &web_seq, NULL) && w.frame >= 1 &&
+                       w.frame <= (uint32_t)run->frames;
         vision_to_behaviour_t b;
         if (mailbox_read_latest(&s_beh, &b, &beh_seq, NULL) && b.frame >= 1 &&
             b.frame <= (uint32_t)run->frames) {
             run->beh[b.frame - 1] = b;
             got_beh[b.frame - 1] = true;
         }
-        vision_to_web_t w;
-        if (mailbox_read_latest(&s_web, &w, &web_seq, NULL) && w.frame >= 1 &&
-            w.frame <= (uint32_t)run->frames) {
+        if (new_web) {
             int f = (int)w.frame - 1;
             run->web[f] = w;
             run->got[f] = true;
@@ -147,16 +172,12 @@ static void run_script(int script, run_t *run, on_frame_fn on_frame, on_reid_fn 
         /* Behaviour and Web agree about the target. */
         CHECK_AT(f, !run->got[f] || run->beh[f].target_id == run->web[f].target_id);
     }
-    /* The test polls every millisecond; it should see (almost) every frame. */
+    /* The test has 20 ms after every frame to read it: it should see (almost) all. */
     CHECK(seen >= run->frames - run->frames / 10);
 
     vision_stop();
     vision_cleanup();
-    mailbox_destroy(&s_click);
-    mailbox_destroy(&s_reid_in);
-    mailbox_destroy(&s_beh);
-    mailbox_destroy(&s_web);
-    mailbox_destroy(&s_reid_out);
+    destroy_mailboxes();
     unlink(path);
 }
 
@@ -285,6 +306,13 @@ static void test_hide(void)
             CHECK_AT(f, near(b->offset_x, s.tag[0].x, OFFSET_TOL));
         }
     }
+    /* It came back closer (1.5 m instead of 2.0 m). The distance starts afresh
+     * instead of easing down from the old 2.0 m. */
+    int back = 23; /* first frame back after the long hide (test_clip.c) */
+    CHECK_AT(back, run.got[back]);
+    printf("hide: back at 1.5 m after 12 frames away: first distance %.3f m\n",
+           (double)run.beh[back].distance_m);
+    CHECK_AT(back, near(run.beh[back].distance_m, 1.5f, DISTANCE_TOL * 1.5f));
 }
 
 /* ---- rotate ---------------------------------------------------------------- */
@@ -332,8 +360,9 @@ static void two_on_frame(const vision_to_web_t *w, int f)
         mailbox_publish(&s_click, &click);
         s_two.click_frame = f;
     }
-    if (s_two.reid_frame < 0 && f >= 20) {
-        /* The right person is back as a box with a new ID: answer like Re-ID would. */
+    if (f >= 20) {
+        /* The right person is back as a box with a new ID: answer like Re-ID
+         * would, for every frame until the target has its ID back. */
         for (uint32_t i = 0; i < w->count; i++) {
             int32_t id = w->boxes[i].id;
             if (id != s_two.left_id && id != s_two.right_id) {
@@ -343,7 +372,9 @@ static void two_on_frame(const vision_to_web_t *w, int f)
                     .confidence = 0.9f, .is_match = true,
                 };
                 mailbox_publish(&s_reid_in, &match);
-                s_two.reid_frame = f;
+                if (s_two.reid_frame < 0) {
+                    s_two.reid_frame = f;
+                }
             }
         }
     }

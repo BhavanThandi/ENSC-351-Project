@@ -44,7 +44,7 @@ typedef enum {
     CLIP_APPROACH, /* 3 frames empty, then a tag at the centre: 1.0 m, 2.0 m, 3.0 m (still
                     * at each), then back to 1.5 m */
     CLIP_SWEEP,    /* 1.5 m: moves left and up, then right and down, then jumps back fast */
-    CLIP_HIDE,     /* hidden for 4 frames, then for 12 frames (coming back somewhere else) */
+    CLIP_HIDE,     /* hidden for 4 frames, then for 12 frames (coming back elsewhere, closer) */
     CLIP_ROTATE,   /* 2.0 m upright, then turned 45 degrees */
     CLIP_TWO,      /* two people; the right one hides, then comes back with another tag */
     CLIP_SCRIPT_COUNT

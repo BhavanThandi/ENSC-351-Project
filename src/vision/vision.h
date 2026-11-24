@@ -43,7 +43,8 @@ void vision_cleanup(void);
  *
  * Returns the frame number, numbered like vision_to_web_t.frame so the picture
  * matches the boxes of that frame; returns 0 (out untouched) if there is no
- * frame yet, e.g. without a camera. Safe to call from any thread.
+ * frame yet or no camera, e.g. on a PC or after the camera failed, until it
+ * works again ("no signal"). Safe to call from any thread.
  */
 uint32_t vision_copy_latest_frame(uint8_t *out);
 

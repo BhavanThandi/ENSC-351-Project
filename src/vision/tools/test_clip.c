@@ -331,13 +331,14 @@ void clip_script_scene(int script, int frame, clip_scene_t *scene)
     }
 
     case CLIP_HIDE:
-        /* 0-3 seen; 4-7 hidden; 8-10 seen; 11-22 hidden (longer than the tracker
-         * remembers); 23-27 seen somewhere else. */
+        /* 2.0 m: 0-3 seen; 4-7 hidden; 8-10 seen; 11-22 hidden (longer than the
+         * tracker remembers); 23-27 seen somewhere else, closer (1.5 m). */
         if (frame <= 3 || (frame >= 8 && frame <= 10)) {
             scene->tag[scene->count++] = grey;
         } else if (frame >= 23) {
             grey.x = 0.3f;
             grey.y = 0.1f;
+            grey.distance_m = 1.5f;
             scene->tag[scene->count++] = grey;
         }
         break;
