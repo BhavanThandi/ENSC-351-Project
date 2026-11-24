@@ -16,7 +16,9 @@ non-web code compiling for the board. What is left is the hardware.
 - [ ] On the VM, recopy the sysroot from the board (README, "Making the board sysroot"), then
       cross-build: `cmake -S . -B build-bby -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake && cmake --build build-bby`.
       Check `readelf -d build-bby/robot | grep NEEDED` lists `libwebsockets.so.19`.
-      (Or build natively on the board with the host instructions.)
+      (Or build natively on the board: `cmake -S . -B build && cmake --build build -j4`. On the
+      board this now picks the real hardware; check the configure output says
+      `Balance hardware backend: linux`.)
 - [ ] Package and copy: `cmake --install build-bby --prefix ~/robot-pkg && scp -r ~/robot-pkg <user>@192.168.7.2:~/`.
       Run the steps below from `~/robot-pkg` on the board.
 

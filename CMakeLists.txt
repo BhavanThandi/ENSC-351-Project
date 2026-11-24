@@ -52,7 +52,9 @@ target_link_libraries(robot_balance_hw_linux PUBLIC robot_common)
 add_library(robot_balance_hw_sim STATIC src/balance/hw/balance_hw_sim.c)
 target_link_libraries(robot_balance_hw_sim PUBLIC robot_balance_sim robot_balance_core)
 
-if(CMAKE_CROSSCOMPILING)
+# Real hardware when building for the board: cross-compiling, or building natively ON the
+# board (an ARM64 Linux machine). Simulated robot on a PC.
+if(CMAKE_CROSSCOMPILING OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
     set(BALANCE_HW_DEFAULT linux)
 else()
     set(BALANCE_HW_DEFAULT sim)
