@@ -6,6 +6,10 @@
  * crop stays valid for VISION_REID_CROP_LIFETIME_FRAMES frames after the frame
  * it came from is published (Re-ID only receives pointers, not copies).
  *
+ * While people are found by the tag on their chest, the crop is of their
+ * torso, not the tag (every tag looks alike to a colour histogram):
+ * crops_torso_box() turns a tag box into the region to crop.
+ *
  * Crops are shrunk so their longest side is at most CROP_MAX_SIDE pixels.
  * Colours are not white-balanced: with the sensor's raw output they lean
  * green, the same for every person.
@@ -20,7 +24,17 @@
 
 #define CROP_MAX_SIDE 128
 
+/* Torso region around a tag worn on the chest, in tag sizes: CROP_TORSO_WIDTH
+ * tag widths wide (centred on the tag), from the tag's top edge down to
+ * CROP_TORSO_BELOW tag heights below its bottom edge. */
+#define CROP_TORSO_WIDTH 2.5f
+#define CROP_TORSO_BELOW 3.0f
+
 typedef struct crops crops_t;
+
+/* The torso region for a tag box (both normalised 0..1), clamped to the image.
+ * Keeps the tag's id. */
+person_box_t crops_torso_box(const person_box_t *tag);
 
 /* Allocate the ring. Returns NULL if out of memory. */
 crops_t *crops_create(void);

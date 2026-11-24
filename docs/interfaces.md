@@ -94,14 +94,16 @@ The user clicked a person: `frame` is the frame number the browser was **showing
 | Field | Meaning |
 |---|---|
 | `pixels` | RGB888 (3 bytes/pixel, R first), row by row; `NULL` = no crop |
-| `width`, `height` | in pixels |
+| `width`, `height` | in pixels (longest side at most 128) |
 | `stride` | bytes from one row to the next (≥ `width * 3`) |
+
+**What the crop shows:** while people are found by the AprilTag on their chest, `box` is the tag's box (the same one Web and Behaviour get), but the crop is the person's **torso**: 2.5 tag widths wide, centred on the tag, from the tag's top edge down to 3 tag heights below its bottom edge, cut off at the image edges. Every tag looks the same to a colour histogram; the clothes don't. The tag is in the top part of the crop. Colours are not white-balanced (they lean green, the same for everyone).
 
 **Who owns the crop memory:** Vision does. The mailbox copies the pointer, not the pixels. Vision keeps crops in a ring of `VISION_REID_CROP_LIFETIME_FRAMES` (8) frames, so frame N's pixels stay valid until Vision publishes frame N + 8. Re-ID must copy what it needs (or finish with it) before then, and must never free or write to the pixels. The fake keeps its crops for the whole run.
 
 ### `reid_to_vision_t` (Re-ID → Vision)
 
-One comparison result: `frame`, `person_id` (the detection compared), `target_id` (whose signature it was compared against), `confidence` 0–1, and `is_match` (passed Re-ID's threshold). If `is_match`, Vision gives `person_id` the target's ID.
+One comparison result: `frame`, `person_id` (the detection compared), `target_id` (whose signature it was compared against), `confidence` 0–1, and `is_match` (passed Re-ID's threshold). If `is_match`, Vision gives `person_id` the target's ID, but only while the target is missing (its track is gone) and only for a `frame` at most 4 frames old. (While people wear tags, Vision also recognises a returning target by its tag's code by itself; Re-ID matters when the code can't tell, e.g. two people with the same tag.)
 
 ### `web_to_behaviour_t` (Web → Behaviour)
 

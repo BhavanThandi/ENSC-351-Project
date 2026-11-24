@@ -81,6 +81,21 @@ int main(void)
     }
     CHECK(tracker_update(&t, many, MAX_PEOPLE + 3, out) <= MAX_PEOPLE);
 
+    /* Every slot held by a track not seen this frame (e.g. left behind by
+     * someone moving too fast to match): a person in view still gets a track
+     * and is reported, in the slot of the track missed longest. */
+    tracker_init(&t);
+    for (int i = 0; i < MAX_PEOPLE; i++) {
+        person_box_t one = mk(0.08f * (float)i, 0.0f, 0.05f, 0.05f);
+        tracker_update(&t, &one, 1, out); /* a new track every frame */
+    }
+    CHECK(t.count == MAX_PEOPLE);
+    person_box_t newcomer = mk(0.5f, 0.6f, 0.1f, 0.1f);
+    CHECK(tracker_update(&t, &newcomer, 1, out) == 1);
+    CHECK(out[0].id == MAX_PEOPLE + 1);
+    CHECK(!tracker_has_id(&t, 1)); /* the first (oldest) track gave up its slot */
+    CHECK(tracker_has_id(&t, 2));
+
     /* tracker_has_id / tracker_rename */
     tracker_init(&t);
     person_box_t two[2] = {mk(0.1f, 0.2f, 0.2f, 0.5f), mk(0.6f, 0.2f, 0.2f, 0.5f)};

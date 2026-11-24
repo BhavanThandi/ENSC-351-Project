@@ -21,8 +21,8 @@ disappears, so a match is only useful inside that window. Vision accepts a
 match only while the target is missing and only if it's at most 4 frames old.
 Re-ID reads `vision_to_reid` with `mailbox_read_latest()` and turns the crops
 into signatures straight away, well inside the crop-buffer lifetime in
-`vision_to_reid.h`. Vision doesn't fill the crops yet (`pixels == NULL`), so
-live camera testing needs Vision's crop ring.
+`vision_to_reid.h`. Vision's crops are the torso region below each person's tag
+(the tag is in the top part), not the tag itself.
 
 ## Run the mailbox test
 

@@ -24,6 +24,7 @@ struct frame_source {
     /* file (or, for the camera, the cached copy of the latest frame) */
     FILE *fp;
     uint8_t *frame;
+    int rate_hz; /* file playback speed; 0 = as fast as possible */
 };
 
 /* ioctl that retries when a signal interrupts it. */
@@ -126,6 +127,7 @@ frame_source_t *frame_source_open_file(const char *path)
     }
     fs->fd = -1;
     fs->fp = fopen(path, "rb");
+    fs->rate_hz = FRAME_RATE_HZ;
     fs->frame = malloc(FRAME_BYTES);
     if (fs->fp == NULL || fs->frame == NULL) {
         fprintf(stderr, "[vision] cannot open recording %s\n", path);
@@ -197,9 +199,11 @@ static int next_from_camera(frame_source_t *fs, const uint8_t **raw)
 
 static int next_from_file(frame_source_t *fs, const uint8_t **raw)
 {
-    /* Pace like the real camera. */
-    struct timespec ts = { 0, 1000000000L / FRAME_RATE_HZ };
-    nanosleep(&ts, NULL);
+    /* Pace like the real camera (unless asked to play as fast as possible). */
+    if (fs->rate_hz > 0) {
+        struct timespec ts = { 1 / fs->rate_hz, (1000000000L / fs->rate_hz) % 1000000000L };
+        nanosleep(&ts, NULL);
+    }
 
     if (fread(fs->frame, 1, FRAME_BYTES, fs->fp) != FRAME_BYTES) {
         rewind(fs->fp); /* end of recording: start again */
@@ -209,6 +213,11 @@ static int next_from_file(frame_source_t *fs, const uint8_t **raw)
     }
     *raw = fs->frame;
     return 0;
+}
+
+void frame_source_set_rate(frame_source_t *fs, int rate_hz)
+{
+    fs->rate_hz = (rate_hz > 0) ? rate_hz : 0;
 }
 
 int frame_source_next(frame_source_t *fs, const uint8_t **raw)

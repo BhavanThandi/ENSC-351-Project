@@ -5,6 +5,14 @@
  * and compare appearance signatures.
  * State interface: Vision publishes this once per processed frame.
  *
+ * WHAT THE CROP SHOWS
+ * While people are found by the AprilTag worn on their chest, `box` is the
+ * tag's box (the same box Web and Behaviour get), but the crop is the person's
+ * torso around and below it: 2.5 tag widths wide, centred on the tag, from the
+ * tag's top edge down to 3 tag heights below its bottom edge, cut off at the
+ * image edges. The tag itself is in the top part of the crop. So the crop is
+ * bigger than `box` and usually taller than wide.
+ *
  * MEMORY OWNERSHIP OF CROPS
  * The mailbox copies this struct, but only copies the crop *pointers*, not the
  * pixels. So:
@@ -36,8 +44,8 @@ typedef struct {
 } image_crop_t;
 
 typedef struct {
-    person_box_t box;  /* box.id is the tracking ID */
-    image_crop_t crop; /* the pixels inside box */
+    person_box_t box;  /* box.id is the tracking ID; the tag's box (see above) */
+    image_crop_t crop; /* the person's torso below the tag (see above), longest side <= 128 px */
 } reid_person_t;
 
 typedef struct {

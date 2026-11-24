@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,6 +91,20 @@ int main(void)
     /* ...and is reused after that. */
     crops_fill(c, 100 + VISION_REID_CROP_LIFETIME_FRAMES + 1, raw, W, H, &small, 1, out);
     CHECK(out[0].pixels == first.pixels);
+
+    /* Torso region: 2.5 tag widths wide, centred on the tag; from the tag's top
+     * to 3 tag heights below its bottom. Keeps the ID. */
+    person_box_t tag = { 7, 0.45f, 0.2f, 0.1f, 0.1f };
+    person_box_t torso = crops_torso_box(&tag);
+    CHECK(torso.id == 7);
+    CHECK(fabsf(torso.x - 0.375f) < 1e-5f && fabsf(torso.w - 0.25f) < 1e-5f);
+    CHECK(fabsf(torso.y - 0.2f) < 1e-5f && fabsf(torso.h - 0.4f) < 1e-5f);
+    /* Near the edges it is clamped to the image. */
+    person_box_t corner = { 8, 0.92f, 0.8f, 0.06f, 0.1f };
+    torso = crops_torso_box(&corner);
+    CHECK(torso.x >= 0.0f && torso.y >= 0.0f);
+    CHECK(fabsf(torso.x + torso.w - 1.0f) < 1e-5f && fabsf(torso.y + torso.h - 1.0f) < 1e-5f);
+    CHECK(fabsf(torso.x - (0.95f - 0.075f)) < 1e-5f && fabsf(torso.y - 0.8f) < 1e-5f);
 
     crops_destroy(c);
     crops_destroy(NULL);
