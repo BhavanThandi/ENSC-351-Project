@@ -191,7 +191,8 @@ add_executable(controller_demo src/behaviour/tools/controller_demo.c)
 target_link_libraries(controller_demo PRIVATE robot_behaviour)
 
 # `cmake --install <build dir> --prefix <dir>` copies the programs and the webpage there
-install(TARGETS robot balance_hwcheck balance_demo voice_demo controller_demo RUNTIME DESTINATION .)
+install(TARGETS robot balance_hwcheck balance_demo voice_demo controller_demo vision_demo marker_check
+        RUNTIME DESTINATION .)
 install(DIRECTORY src/web/static DESTINATION .)
 install(FILES deploy/robot.service deploy/robot.env DESTINATION deploy)
 install(PROGRAMS deploy/install.sh DESTINATION deploy)
