@@ -109,18 +109,18 @@ One comparison result: `frame`, `person_id` (the detection compared), `target_id
 
 ### `voice_to_behaviour_t` (Voice → Behaviour)
 
-`command` (`VOICE_CMD_NONE` = 0, `FOLLOW`, `STAY`, `STOP`) and `confidence` 0–1. Behaviour decides what to accept: `STOP` always, the others only above a threshold and not while the motors are loud.
+`command` (`VOICE_CMD_NONE` = 0, `FOLLOW`, `STAY`, `STOP`) and `confidence` 0–1. Behaviour decides what to accept: `STOP` always, `FOLLOW` and `STAY` only at confidence 0.5 or more (`VOICE_MIN_CONFIDENCE`), and nothing heard more than 2 s ago. "stop" and "stay" latch a stop (balance in place); "follow me" clears it.
 
 ### `controller_to_behaviour_t` (BT controller → Behaviour)
 
 | Field | Meaning |
 |---|---|
-| `timestamp_ns` | time of the latest controller input |
-| `connected` | controller paired and connected |
+| `timestamp_ns` | time it was published (every 20 ms) |
+| `connected` | controller paired and connected (false: sticks and buttons are zero) |
 | `left_x`, `left_y`, `right_x`, `right_y` | sticks -1..1; x + right, y + **forward/up** |
 | `buttons` | `CTRL_BTN_*` bitmask, 1 = pressed |
 
-The controller always overrides following. Behaviour stops the robot if `connected` is false or `timestamp_ns` gets too old. The controller code lives in `src/behaviour/controller.c`.
+Published at a fixed 50 Hz with the latest state even when nothing changes (a held stick sends no input events), and also while no controller is connected (`connected` = false), so it doubles as a heartbeat. The controller always overrides following: moving the left stick takes over in any webpage mode, until 1 s after it is let go. In webpage mode Manual, Behaviour stops the robot (balances in place) if `connected` is false or the controller goes silent; during an override, a disconnect just ends the override. The controller code lives in `src/behaviour/controller.c`; see [src/behaviour/README.md](../src/behaviour/README.md).
 
 ## Browser ↔ robot messages (owner: Joban)
 

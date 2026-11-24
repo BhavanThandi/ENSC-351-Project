@@ -89,6 +89,16 @@ sudo ./robot
 
 Pick the hardware with `-DBALANCE_HW=linux|sim` when configuring CMake (cross build defaults to `linux`, host to `sim`).
 
+## Drive-only mode (stabilizer wheels)
+
+`ROBOT_DRIVE_ONLY=1` (or `balance_demo ... drive`) switches balancing off: each wheel runs its own speed loop (feedforward from `MOTOR_MAX_SPEED_MPS` plus PI on its measured speed, gains `DRIVE_KP`/`DRIVE_KI` in `balance_config.h`), with the usual speed, acceleration and turn limits. Use it with stabilizer wheels so the rest of the team can test following and the controller on the real robot before balancing is tuned, and as the demo fallback.
+
+- Needs only the motors and encoders; a missing IMU or servo is reported and the robot drives anyway (tilt reads 0).
+- Tipping past `DRIVE_TIP_ANGLE_DEG` (45) turns the motors off.
+- Standing still with zero command, the wheels are left unpowered (no humming).
+- On the host the simulated robot gets stabilizers at ±8°: `./build-host/balance_demo 10 drive`. `test_balance_sim` checks speed holding, turning, stopping and tipping over.
+- Tune on the robot: with the wheels off the ground, `sudo ./balance_demo 0 drive` and watch `wheels=` follow `fwd=`. If it overshoots or hunts, lower `DRIVE_KP` and `DRIVE_KI` in `balance_config.h` and rebuild.
+
 ## Known limits / next steps
 
 - `TODO(Bhavan)`s in `balance_config.h`: real pin numbers, deadband, encoder counts.

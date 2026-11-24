@@ -3,11 +3,13 @@
  * all) with stand-in Behaviour commands, and prints what Balance reports.
  * On the host it drives the simulated robot; on the board, the real one.
  *
- * Usage: balance_demo [seconds] [hold] [gain=value ...]
+ * Usage: balance_demo [seconds] [hold] [drive] [gain=value ...]
  *   seconds  default 15; 0 = run until Ctrl+C
  *   hold     just balance in place (enable, zero speed). Use this for the
  *            first real-robot tests. Without it, the fake Behaviour drives
  *            forward/back, turns and pitches the camera.
+ *   drive    drive-only mode: no balancing, for a robot on stabilizer wheels
+ *            (same as ROBOT_DRIVE_ONLY=1). Works without the IMU.
  *   gain=value  override a gain from balance_config.h for this run, so tuning
  *            doesn't need a rebuild. Gains: angle_kp angle_ki angle_kd
  *            speed_kp speed_ki turn_kp alpha. Example:
@@ -94,6 +96,8 @@ int main(int argc, char **argv)
             }
         } else if (strcmp(argv[i], "hold") == 0) {
             hold = true;
+        } else if (strcmp(argv[i], "drive") == 0) {
+            setenv("ROBOT_DRIVE_ONLY", "1", 1); /* read by balance_init */
         } else {
             run_seconds = atof(argv[i]);
         }
