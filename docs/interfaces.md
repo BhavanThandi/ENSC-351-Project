@@ -148,15 +148,16 @@ One WebSocket (`/ws`, protocol `robot-protocol`) on port 8080. The robot pushes 
 - `auth`: the robot answers `{"type":"auth","ok":true|false}`. Five wrong tokens on one connection close it; ten in a row from anywhere disable unlocking for 30 s. The token is never logged. At most 8 browsers can be connected at once.
 - `settings` from a browser that has not unlocked control is ignored, except `"mode": "STOP"`, which is always obeyed (its other fields are ignored).
 - `click`: `frame` is the Vision frame number of the picture the user was looking at. Web checks the click against that frame's boxes (it keeps the last 64 messages, about 2 s at 30 per second), accepting a stored frame up to 3 frame numbers away. A hit becomes a `web_to_vision_t`; a miss, a malformed click, or a click while Vision is silent, is dropped and nothing is published. The page highlights the clicked person as "selecting" until `target_id` confirms it.
-- **Camera frames** are WebSocket *binary* messages: 4 bytes (big-endian) with the Vision frame number Web had when the picture arrived, then one complete JPEG. A slow browser gets only the newest frame.
+- **Camera frames** are WebSocket *binary* messages: 4 bytes (big-endian) with the Vision frame number of the picture, then one complete JPEG (640x360). A slow browser gets only the newest frame. The page picks the boxes with that number (±3) and sends it as the click's `frame`.
 
-### Camera stream (GStreamer → Web)
+### Camera picture (Vision → Web)
 
-Web reads the camera as an MJPEG stream from a GStreamer pipeline ending in `multipartmux ! tcpserversink` (the test pipeline in the README), by default `127.0.0.1:5000` (`WEB_STREAM_HOST` / `WEB_STREAM_PORT` override it). Web only reads the stream; it reconnects by itself if the pipeline restarts. JPEGs larger than 512 KB are dropped (and logged once per connection). **Not decided yet (needs Ishaan):** which process owns the camera and starts that pipeline, since Vision needs the same frames for detection.
+Vision owns the camera. Web gets its pictures through a function, not a mailbox (a frame is 691,200 bytes): `main.c` sets `web_io_t.get_frame = vision_copy_latest_frame` (see `src/vision/README.md`, "Frames for the video stream"). Web's video thread calls it about 15 times a second, JPEG-encodes each new frame at quality 70 (`stb_image_write`, vendored in `third_party/stb`, so nothing has to be installed on the board), and tags it with Vision's frame number, so pictures, boxes and clicks line up exactly. The status's `video` is true while a new frame was encoded in the last 1.5 s; if Vision stops or hangs it turns false.
+
+**Fallback, GStreamer:** with `get_frame` NULL, or `WEB_VIDEO_SOURCE=tcp`, Web instead reads an MJPEG stream from a GStreamer pipeline ending in `multipartmux ! tcpserversink` (the test pipeline in the README), by default `127.0.0.1:5000` (`WEB_STREAM_HOST` / `WEB_STREAM_PORT` override it). It reconnects by itself if the pipeline restarts, and JPEGs larger than 512 KB are dropped. That stream carries no frame number, so those pictures are tagged with the newest Vision frame Web had when they arrived (approximate). It can't be used while Vision has the camera open.
 
 ### Open items
 
-- **Video ↔ frame sync.** The JPEG stream carries no Vision frame number, so Web tags each picture with the newest Vision frame it had when the picture arrived. That is only approximate. If Vision can embed its frame number in the stream, Web should use that.
 - **Status values Web can't see yet.** Showing tilt, measured distance or battery needs more mailboxes into Web (`balance_to_behaviour_t`, `vision_to_behaviour_t`) or new interfaces. Battery has no source at all. Not added until the team agrees it is needed.
 
 ## Fake data

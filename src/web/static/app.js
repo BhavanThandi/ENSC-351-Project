@@ -109,7 +109,7 @@ function updateVideoStatus() {
   } else if (videoIsLive()) {
     setText("st-video", "live", "good");
   } else {
-    setText("st-video", "no signal (is the GStreamer pipeline running?)", "bad");
+    setText("st-video", "no signal (no camera frames arriving)", "bad");
   }
 }
 
@@ -205,9 +205,10 @@ function handleStatus(msg) {
   updateStatusPanel();
 }
 
-// A camera frame: 4 bytes (big-endian) = the Vision frame number the robot had when the
-// picture arrived, then the JPEG. Using that number to pick the boxes keeps them lined up
-// with the picture even though the picture lags the camera.
+// A camera frame: 4 bytes (big-endian) = the Vision frame number of the picture, then the JPEG.
+// Normally that is the picture's real frame number (Web encodes Vision's own frames); with the
+// GStreamer source it is the newest Vision frame the robot had when the picture arrived. Using it
+// to pick the boxes (and to tag clicks) keeps them lined up with the picture, which lags the camera.
 //
 // The JPEG is decoded with createImageBitmap and drawn on a canvas. (Not an <img> with a
 // blob: URL: the page's Content-Security-Policy only allows images from 'self' and data:.)

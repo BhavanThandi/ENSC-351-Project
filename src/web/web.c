@@ -3,9 +3,9 @@
  *
  * Runs the HTTP + WebSocket server (src/web/static is the webpage), applies the
  * mode/settings messages from the browser and publishes them to Behaviour, forwards
- * Vision's boxes, a status summary and the camera's JPEG frames (read from GStreamer
- * by video_stream.c) to every browser, and matches clicks on the video to people
- * (click_match.c) for Vision.
+ * Vision's boxes, a status summary and the camera's JPEG frames (encoded from Vision's
+ * frames by vision_video.c, or read from GStreamer by video_stream.c; see web.h) to every
+ * browser, and matches clicks on the video to people (click_match.c) for Vision.
  */
 #include "web/web.h"
 
@@ -22,8 +22,10 @@
 #include "interfaces/web_to_behaviour.h"
 #include "interfaces/web_to_vision.h"
 #include "web/click_match.h"
+#include "web/jpeg_encode.h"
 #include "web/mjpeg_parser.h"
 #include "web/video_stream.h"
+#include "web/vision_video.h"
 #include "web/web_auth.h"
 #include "web/web_internal.h"
 #include "web/web_messages.h"
@@ -87,7 +89,8 @@ static text_msg_t s_status_msg;
 static unsigned char *s_video_buf = NULL; /* LWS_PRE + header + JPEG */
 static size_t s_video_len = 0;            /* header + JPEG bytes (not counting LWS_PRE) */
 static uint32_t s_video_seq = 0;
-static uint32_t s_video_src_seq = 0;      /* last frame taken from video_stream */
+static uint32_t s_video_src_seq = 0;      /* last frame taken from the video source */
+static bool s_video_from_vision = false;  /* source: vision_video (true) or video_stream (false) */
 static bool s_news = false;               /* something new was queued since browsers were last woken */
 
 bool web_vision_fresh(void)
@@ -537,7 +540,7 @@ static void update_status_msg(void)
         .person_height_m = s_settings.person_height_m,
         .target_id = vision_ok ? s_target_id : PERSON_ID_NONE, /* unknown while Vision is silent */
         .have_vision = vision_ok,
-        .video_ok = video_stream_is_live(),
+        .video_ok = web_video_live(),
         .clients = s_client_count,
     };
     char json[TEXT_MSG_MAX];
@@ -564,22 +567,46 @@ void web_ingest_vision(const vision_to_web_t *v)
     }
 }
 
-/* Take the newest camera frame, if any, and tag it with the Vision frame we had when it arrived. */
+bool web_video_uses_vision(void)
+{
+    return s_video_from_vision;
+}
+
+bool web_video_live(void)
+{
+    return s_video_from_vision ? vision_video_is_live() : video_stream_is_live();
+}
+
+uint32_t web_video_header_frame(void)
+{
+    if (s_video_buf == NULL || s_video_len < VIDEO_HEADER_BYTES) {
+        return 0;
+    }
+    const unsigned char *hdr = s_video_buf + LWS_PRE;
+    return (uint32_t)hdr[0] << 24 | (uint32_t)hdr[1] << 16 | (uint32_t)hdr[2] << 8 | hdr[3];
+}
+
+/* Take the newest camera frame, if any, and put its Vision frame number in front of it: the real
+ * one for Vision's frames, or the newest one we had when it arrived for the GStreamer stream
+ * (which carries none, so that is only approximate). */
 static void handle_video_frame(void)
 {
     if (s_video_buf == NULL) {
         return;
     }
     unsigned char *jpeg = s_video_buf + LWS_PRE + VIDEO_HEADER_BYTES;
-    size_t n = video_stream_get_latest(jpeg, VIDEO_MAX_JPEG, &s_video_src_seq);
+    uint32_t frame = s_latest_vision_frame;
+    size_t n = s_video_from_vision
+                   ? vision_video_get_latest(jpeg, VIDEO_MAX_JPEG, &s_video_src_seq, &frame)
+                   : video_stream_get_latest(jpeg, VIDEO_MAX_JPEG, &s_video_src_seq);
     if (n == 0) {
         return;
     }
     unsigned char *hdr = s_video_buf + LWS_PRE;
-    hdr[0] = (unsigned char)(s_latest_vision_frame >> 24);
-    hdr[1] = (unsigned char)(s_latest_vision_frame >> 16);
-    hdr[2] = (unsigned char)(s_latest_vision_frame >> 8);
-    hdr[3] = (unsigned char)s_latest_vision_frame;
+    hdr[0] = (unsigned char)(frame >> 24);
+    hdr[1] = (unsigned char)(frame >> 16);
+    hdr[2] = (unsigned char)(frame >> 8);
+    hdr[3] = (unsigned char)frame;
     s_video_len = VIDEO_HEADER_BYTES + n;
     s_video_seq++;
     s_news = true;
@@ -672,6 +699,15 @@ int web_init_headless(const web_io_t *io)
     s_video_seq = 0;
     s_video_src_seq = 0;
 
+    /* The picture comes from Vision when main.c gives us get_frame, unless WEB_VIDEO_SOURCE=tcp
+     * asks for the GStreamer stream instead (see web.h). */
+    const char *source = getenv("WEB_VIDEO_SOURCE");
+    bool want_tcp = source != NULL && strcmp(source, "tcp") == 0;
+    if (source != NULL && source[0] != '\0' && !want_tcp && strcmp(source, "vision") != 0) {
+        fprintf(stderr, "[web] WEB_VIDEO_SOURCE=%s is not \"vision\" or \"tcp\"; ignored\n", source);
+    }
+    s_video_from_vision = io->get_frame != NULL && !want_tcp;
+
     if (s_video_buf == NULL) {
         s_video_buf = malloc(LWS_PRE + VIDEO_HEADER_BYTES + VIDEO_MAX_JPEG);
         if (s_video_buf == NULL) {
@@ -753,14 +789,32 @@ int web_init(const web_io_t *io)
     return 0;
 }
 
+static void stop_video_source(void)
+{
+    vision_video_stop(); /* both are safe to stop when they never started */
+    video_stream_stop();
+}
+
 int web_start(void)
 {
-    /* The camera stream is optional: if GStreamer isn't up yet the reader keeps retrying. */
-    if (video_stream_start(VIDEO_STREAM_DEFAULT_HOST, VIDEO_STREAM_DEFAULT_PORT) != 0) {
-        fprintf(stderr, "[web] video stream reader failed to start; continuing without video\n");
+    /* Video is optional: without it the page still shows boxes and status. Vision may not have a
+     * frame yet (the source waits for one); if GStreamer isn't up yet the reader keeps retrying. */
+    if (s_video_from_vision) {
+        if (vision_video_start(s_io.get_frame) == 0) {
+            printf("[web] video: JPEG-encoding Vision's frames (%dx%d, quality %d, up to %d a second)\n",
+                   WEB_VIDEO_W, WEB_VIDEO_H, JPEG_ENCODE_QUALITY, VISION_VIDEO_RATE_HZ);
+        } else {
+            fprintf(stderr, "[web] video encoder failed to start; continuing without video\n");
+        }
+    } else {
+        printf("[web] video: reading the GStreamer MJPEG stream%s\n",
+               s_io.get_frame != NULL ? " (WEB_VIDEO_SOURCE=tcp)" : "");
+        if (video_stream_start(VIDEO_STREAM_DEFAULT_HOST, VIDEO_STREAM_DEFAULT_PORT) != 0) {
+            fprintf(stderr, "[web] video stream reader failed to start; continuing without video\n");
+        }
     }
     if (module_thread_start(&s_thread, "web", web_loop, NULL, 0) != 0) {
-        video_stream_stop();
+        stop_video_source();
         return -1;
     }
     return 0;
@@ -769,7 +823,7 @@ int web_start(void)
 void web_stop(void)
 {
     module_thread_stop(&s_thread);
-    video_stream_stop();
+    stop_video_source();
 }
 
 void web_cleanup(void)

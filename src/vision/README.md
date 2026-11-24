@@ -81,6 +81,8 @@ uint32_t frame = vision_copy_latest_frame(rgb);   /* 0 = no frame yet */
 
 `rgb` is RGB888, R first, row by row, no padding, not white-balanced (it leans green). `frame` is numbered like `vision_to_web_t.frame`, and the picture for frame N is available before the boxes for frame N are published. Boxes are 0..1, so they scale to any picture size.
 
+`main.c` passes this function to Web as `web_io_t.get_frame`. Web calls it about 15 times a second from its own video thread, JPEG-encodes each new frame and sends it to the page tagged with this frame number (see `src/web/vision_video.h`).
+
 ## Calibrating the distance
 
 Distance = `FOCAL_PX` x tag size / tag height in pixels. `FOCAL_PX` (in `vision.c`) is **1520**, measured with a tape measure at 2.0 m (Vision then read 2.05 m).

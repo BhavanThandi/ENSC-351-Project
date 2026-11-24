@@ -127,10 +127,13 @@ static int init_modules(void)
         .vision_in = &mb_vision_to_reid,
         .vision_out = &mb_reid_to_vision,
     };
+    _Static_assert(WEB_VIDEO_W == VISION_STREAM_W && WEB_VIDEO_H == VISION_STREAM_H,
+                   "Web's video size must match Vision's stream frames");
     const web_io_t web_io = {
         .vision_in = &mb_vision_to_web,
         .click_out = &mb_web_to_vision,
         .behaviour_out = &mb_web_to_behaviour,
+        .get_frame = vision_copy_latest_frame, /* Web encodes Vision's frames for the page */
     };
     const voice_io_t voice_io = {
         .behaviour_out = &mb_voice_to_behaviour,

@@ -179,7 +179,9 @@ Note: This demonstrates hardware JPEG/MJPEG encoding, not H.264 encoding.
 
 ### Showing the stream in the webpage
 
-The robot program's Web module connects to that stream as a TCP client (default `127.0.0.1:5000`; set `WEB_STREAM_HOST` / `WEB_STREAM_PORT` to change it), takes the newest JPEG, and pushes it to every open browser over the WebSocket. Start the GStreamer pipeline above on the board (same machine as `robot`), then open `http://192.168.7.2:8080` from the host. If the pipeline is not running the page says "no signal" and Web keeps retrying; restarting the pipeline brings the picture back by itself. Message formats are in [docs/interfaces.md](docs/interfaces.md).
+In `robot`, Vision has the camera open, so a GStreamer pipeline can't use it at the same time. Web therefore makes the video itself: about 15 times a second it takes Vision's newest frame (640x360, `vision_copy_latest_frame`), encodes it as a JPEG on its own thread (`stb_image_write`, vendored in `third_party/stb`; nothing to install), and pushes it to every open browser over the WebSocket, tagged with Vision's frame number so the boxes line up with the picture. Just start `robot` and open `http://192.168.7.2:8080` from the host. If Vision has no frames (no camera, or it stopped) the page says "no signal".
+
+The GStreamer stream is still supported as a fallback, e.g. to check the test pattern above in the page without Vision: start `robot` (or `web_demo`) with `WEB_VIDEO_SOURCE=tcp` and Web connects to the pipeline as a TCP client instead (default `127.0.0.1:5000`; `WEB_STREAM_HOST` / `WEB_STREAM_PORT` change it), retrying until it is up. Message formats are in [docs/interfaces.md](docs/interfaces.md).
 
 ### Security: who can control the robot
 
@@ -193,14 +195,15 @@ The webpage and the robot talk over a WebSocket on port 8080. Without protection
 
 ### Developing the webpage on the host (fake boxes)
 
-`web_demo` (host build only) runs the real Web module with **simulated** detection boxes (the fake scene from `fake/`). It does not start `robot`, Behaviour, Balance, the controller or any motor; it only prints the clicks and mode changes it would send on. It prints the control token on start (or set `ROBOT_WEB_TOKEN`). Like `robot`, it serves `static/` from the folder it is started in, so start it from `src/web`:
+`web_demo` (host build only) runs the real Web module with **simulated** detection boxes (the fake scene from `fake/`) and a **simulated** camera picture drawn from those boxes (a filled "person" under each box, with "SIMULATED" and the frame number on it), sent through the same encoder as on the robot. It does not start `robot`, Behaviour, Balance, the controller or any motor; it only prints the clicks and mode changes it would send on. It prints the control token on start (or set `ROBOT_WEB_TOKEN`). Like `robot`, it serves `static/` from the folder it is started in, so start it from `src/web`:
 
 ```sh
 cmake -S . -B build-host
 cmake --build build-host --target web_demo
-# optional picture: a GStreamer test pattern on the host
-gst-launch-1.0 videotestsrc is-live=true ! video/x-raw,width=640,height=480,framerate=15/1 ! videoconvert ! jpegenc ! multipartmux ! tcpserversink host=127.0.0.1 port=5000 sync=false &
 cd src/web && ../../build-host/web_demo        # then open http://localhost:8080/?demo=1
+# or, to show a GStreamer test pattern instead of the simulated picture:
+gst-launch-1.0 videotestsrc is-live=true ! video/x-raw,width=640,height=480,framerate=15/1 ! videoconvert ! jpegenc ! multipartmux ! tcpserversink host=127.0.0.1 port=5000 sync=false &
+cd src/web && WEB_VIDEO_SOURCE=tcp ../../build-host/web_demo
 ```
 
 Open the page with `?demo=1` (the address `web_demo` prints). The page then shows a "SIMULATED DATA" banner, "SIMULATED DETECTIONS" on the picture and "receiving SIMULATED detections" in the status panel, so fake boxes cannot be mistaken for real ones. If you open `src/web/static/index.html` straight from disk, with no program running, the page animates fake boxes from `mock.js` and labels them the same way. When the page is served by `robot` (without `?demo`) every box, status and picture comes from the robot.
