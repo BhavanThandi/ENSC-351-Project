@@ -34,6 +34,22 @@ void crops_destroy(crops_t *c)
     free(c);
 }
 
+static float clamp_f(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+person_box_t crops_torso_box(const person_box_t *tag)
+{
+    float cx = tag->x + 0.5f * tag->w;
+    float x0 = clamp_f(cx - 0.5f * CROP_TORSO_WIDTH * tag->w, 0.0f, 1.0f);
+    float x1 = clamp_f(cx + 0.5f * CROP_TORSO_WIDTH * tag->w, 0.0f, 1.0f);
+    float y0 = clamp_f(tag->y, 0.0f, 1.0f);
+    float y1 = clamp_f(tag->y + (1.0f + CROP_TORSO_BELOW) * tag->h, 0.0f, 1.0f);
+    person_box_t torso = { tag->id, x0, y0, x1 - x0, y1 - y0 };
+    return torso;
+}
+
 static int clamp_int(int v, int lo, int hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);

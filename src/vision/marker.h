@@ -24,7 +24,9 @@
 typedef struct {
     int32_t tag_id;   /* number encoded in the tag */
     float margin;     /* library's confidence; higher is better */
-    person_box_t box; /* box around the tag, normalised 0..1; box.id is PERSON_ID_NONE */
+    person_box_t box; /* upright box around the tag, normalised 0..1; box.id is PERSON_ID_NONE */
+    float side_px;    /* side of the tag's black square in pixels, from its corners
+                       * (right for a tag turned in the image too; use it for distance) */
 } marker_hit_t;
 
 typedef struct marker_detector marker_detector_t;

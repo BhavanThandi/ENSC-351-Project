@@ -146,6 +146,11 @@ add_executable(vision_demo src/vision/tools/vision_demo.c)
 target_link_libraries(vision_demo PRIVATE robot_vision)
 add_executable(marker_check src/vision/tools/marker_check.c)
 target_link_libraries(marker_check PRIVATE robot_vision)
+# Synthetic raw clips with AprilTags, for testing Vision without a camera.
+add_library(robot_vision_testclip STATIC src/vision/tools/test_clip.c)
+target_link_libraries(robot_vision_testclip PUBLIC robot_vision)
+add_executable(make_test_clip src/vision/tools/make_test_clip.c)
+target_link_libraries(make_test_clip PRIVATE robot_vision_testclip)
 
 add_executable(robot src/app/main.c)
 target_link_libraries(robot PRIVATE
@@ -197,6 +202,11 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_vision_pipeline tests/test_vision_pipeline.c)
     target_link_libraries(test_vision_pipeline PRIVATE robot_vision)
     add_test(NAME vision_pipeline COMMAND test_vision_pipeline)
+
+    # Whole Vision module on synthetic clips: distance, offsets, IDs, click, Re-ID, crops
+    add_executable(test_vision_e2e tests/test_vision_e2e.c)
+    target_link_libraries(test_vision_e2e PRIVATE robot_vision_testclip)
+    add_test(NAME vision_e2e COMMAND test_vision_e2e)
 
     add_executable(test_vision_crops tests/test_vision_crops.c)
     target_link_libraries(test_vision_crops PRIVATE robot_vision)

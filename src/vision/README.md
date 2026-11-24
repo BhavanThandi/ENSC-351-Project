@@ -12,9 +12,9 @@ Once per camera frame (about 9 per second on the board):
 2. Turn it into a grey image (`bayer`).
 3. Find AprilTags in it (`marker`).
 4. Give each box an ID that stays the same from frame to frame (`tracker`, matching boxes by overlap).
-5. Pick the target: the first tag seen (the biggest if several), or the one clicked in the browser. If Re-ID says a person is the target again, they get the target's ID back.
+5. Pick the target: the first tag seen (the biggest if several), or the one clicked in the browser. If the target was out of sight and a new box shows up with the target's tag code, it is the target back and gets the target's ID. If Re-ID says a person is the target again, they get the target's ID back too.
 6. Work out where the target is: sideways offset, up/down offset and distance (`geometry`).
-7. Cut a small RGB picture out of each box for Re-ID (`crops`).
+7. Cut a small RGB picture of each person's torso (below their tag) for Re-ID (`crops`).
 8. Publish: `vision_to_behaviour` (target position and distance), `vision_to_web` (all boxes), `vision_to_reid` (all boxes and crops).
 
 If the target is out of sight for 45 frames (a few seconds) it is dropped and the next tag seen becomes the target.
@@ -26,22 +26,24 @@ If the target is out of sight for 45 frames (a few seconds) it is dropped and th
 | `vision.c` | The module: thread, target choice, publishing |
 | `frame_source.c` | Camera capture (V4L2), or playback of a raw recording |
 | `bayer.c` | Raw sensor frame to grey image |
-| `marker.c` | AprilTag detection, boxes in 0..1 image coordinates |
+| `marker.c` | AprilTag detection, boxes in 0..1 image coordinates, tag side length |
 | `tracker.c` | Stable IDs by box overlap (IoU) |
 | `geometry.c` | Offsets, distance, distance smoothing |
-| `crops.c` | RGB crops for Re-ID, kept in a ring of buffers |
+| `crops.c` | RGB torso crops for Re-ID, kept in a ring of buffers |
 | `tools/marker_check.c` | Run the detector on a recording; calibrate the focal length |
 | `tools/vision_demo.c` | Run Vision on its own and print what Behaviour receives |
+| `tools/make_test_clip.c` | Make a synthetic recording with tags in it (no camera needed) |
+| `tools/test_clip.c` | Draws the synthetic frames; also used by `tests/test_vision_e2e.c` |
 | `tools/build_arm.sh` | Build the two tools for the BeagleY-AI without the Web libraries |
 
 The AprilTag library is in `third_party/apriltag` (BSD 2-Clause, University of Michigan / AprilRobotics; its license is in that folder). Only the `tag36h11` family is built.
 
 ## The tag
 
-- Family **tag36h11**, any ID (we use 0).
-- Print `tag36_11_00000.png` from <https://github.com/AprilRobotics/apriltag-imgs> (folder `tag36h11`), enlarged **without smoothing** so the squares stay sharp.
+- Family **tag36h11**. Give each person a **different ID** (0, 1, 2, ...): Vision uses the ID to recognise the target when it comes back into view. With the same ID on two people, Vision can mistake the other person for the target while the target is out of sight.
+- Print `tag36_11_00000.png` (ID 0; `..._00001.png` is ID 1, and so on) from <https://github.com/AprilRobotics/apriltag-imgs> (folder `tag36h11`), enlarged **without smoothing** so the squares stay sharp.
 - The black square must be **12.7 cm (5 in)** wide. `MARKER_TAG_SIZE_M` in `marker.h` is that size; if you print a different size, change it and recalibrate.
-- Stick it flat on stiff card, facing the camera, with a white border around it.
+- Stick it flat on stiff card, facing the camera, with a white border around it, and wear it on the chest (Re-ID's crop is the torso below it).
 
 ## Running on the board
 
@@ -69,6 +71,22 @@ Vision sets the sensor's exposure (800) and analogue gain (225) itself, because 
 - **Play a recording instead:** `VISION_RAW_FILE=clip.raw ./build/vision_demo 10`. A recording is raw 8-bit RGGB 1920x1080 frames, made on the board with
   `v4l2-ctl -d /dev/video-imx219-cam0 --set-fmt-video=width=1920,height=1080,pixelformat=RGGB --stream-mmap --stream-count=150 --stream-to=/tmp/clip.raw`.
   A `VISION_RAW_FILE` that can't be opened is an error.
+- **Play it faster:** `VISION_RAW_FPS=0` plays a recording as fast as Vision can process it (the default is the camera's 15 per second). The tests use this.
+
+### Synthetic recordings
+
+`make_test_clip` draws raw frames of a grey wall with people in coloured shirts wearing tag36h11 tags, at a chosen distance, place and angle, so Vision can be tried without a camera or a real recording:
+
+```sh
+./build/make_test_clip still /tmp/still.raw 2.0 -0.3 0.2 45   # tag at 2.0 m, left, up, turned 45 degrees
+./build/make_test_clip approach /tmp/approach.raw              # a scripted clip
+VISION_RAW_FILE=/tmp/approach.raw ./build/vision_demo 10
+./build/marker_check /tmp/still.raw 2.0 4                      # what the detector sees
+```
+
+`still` takes `<out.raw> <distance_m> [x] [y] [angle_deg] [frames] [tag_id]`; `x` and `y` are -1..1 like `offset_x` and `offset_y`. The scripts (`approach`, `sweep`, `hide`, `rotate`, `two`) are described in `tools/test_clip.h`. Each frame is 2 MB, so write clips to `/tmp`, not the repo. The tag is drawn exactly `FOCAL_PX` x 0.127 m / distance pixels wide, so the clips check Vision's arithmetic, not the camera: they have no blur, glare or bad exposure.
+
+`tests/test_vision_e2e.c` runs the real Vision module on these clips and checks what Behaviour, Web and Re-ID receive: nothing while no tag is there, one stable ID, distance at 1.0 / 2.0 / 3.0 / 1.5 m, offsets while moving, keeping the target through hides and fast moves, a turned tag, a click, a Re-ID match, and the crops.
 
 ## Frames for the video stream
 
@@ -81,17 +99,25 @@ uint32_t frame = vision_copy_latest_frame(rgb);   /* 0 = no frame yet */
 
 `rgb` is RGB888, R first, row by row, no padding, not white-balanced (it leans green). `frame` is numbered like `vision_to_web_t.frame`, and the picture for frame N is available before the boxes for frame N are published. Boxes are 0..1, so they scale to any picture size.
 
-## Calibrating the distance
+## Distance
 
-Distance = `FOCAL_PX` x tag size / tag height in pixels. `FOCAL_PX` (in `vision.c`) is **1520**, measured with a tape measure at 2.0 m (Vision then read 2.05 m).
+Distance = `FOCAL_PX` x tag size / tag side in pixels. The side is measured along the tag's edges (from its four corners), not from its upright box, so a tag turned in the image reads the same distance. If the tag is turned away from the camera, the longer pair of opposite edges is used. The result is smoothed (`DISTANCE_ALPHA` 0.3 in `vision.c`), so it takes 3 or 4 frames to catch up after a quick move.
 
-To redo it: record a clip with the tag still at a measured distance, then
+On synthetic clips Vision reads 1.0, 2.0 and 3.0 m to within 0.3% (also for a tag turned 45 degrees). On the real camera it read 2.05 m at a tape-measured 2.0 m.
+
+### Calibrating
+
+`FOCAL_PX` (in `frame_source.h`) is **1520**, measured with a tape measure at 2.0 m. To redo it: record a clip with the tag still at a measured distance, then
 
 ```sh
 ./marker_check clip.raw 2.0 4
 ```
 
 The last line gives the focal length in pixels. Put it in `FOCAL_PX`. The third argument is the detector's `quad_decimate` (see below).
+
+## Crops for Re-ID
+
+Each person's crop is their torso, not the tag (all tags look the same to a colour histogram): 2.5 tag widths wide, centred on the tag, from the tag's top edge down to 3 tag heights below its bottom edge, cut off at the image edges, and shrunk so the longest side is at most 128 pixels. The box sent with it is still the tag's box. See `vision_to_reid.h` for how long the pixels stay valid.
 
 ## Speed
 
@@ -100,6 +126,6 @@ The last line gives the focal length in pixels. Put it in `FOCAL_PX`. The third 
 ## Not done yet
 
 - **Person detection** (TI Edge AI) is blocked: the board runs the plain BeagleBoard Debian image, which has no TI software.
-- **Crops are of the tag, not the person**, so Re-ID has nothing to compare until person detection exists. The crops are not white-balanced (they look green).
-- **Distance uses the tag's upright box height**, so a tag tilted 45 degrees reads about 30% too close. Using the tag's edge length would fix it.
-- **Re-acquiring a lost target:** a tag hidden for 1 to 3 seconds comes back with a new ID. Re-ID is expected to bridge the gap.
+- **Crops are not white-balanced** (they look green). The torso region assumes the tag is worn on the chest; a tag held in the hand gives a crop of whatever is below it.
+- **Tested only on synthetic clips** since these changes: the distance from the tag's edges, the torso crops and finding the target again by its tag code need a check with the real camera (blur when walking, exposure, a real print).
+- **Two people with the same tag ID:** while the target is out of sight, if the other person leaves the picture and comes back first, Vision takes them for the target. Give everyone a different ID.

@@ -16,6 +16,11 @@
 #define FRAME_BYTES ((size_t)FRAME_W * FRAME_H)
 #define FRAME_RATE_HZ 15 /* what the camera delivers at 1080p */
 
+/* Camera focal length in pixels at 1080p. Measured with `marker_check <recording>
+ * <distance_m>` (1520: tape-measured at 2.0 m). Re-check with a tape measure: stand
+ * at 2.0 m and vision_demo should print about 2.0 m. */
+#define FOCAL_PX 1520.0f
+
 typedef struct frame_source frame_source_t;
 
 /* Open the camera at `device` and start streaming. NULL on failure. */
@@ -23,6 +28,10 @@ frame_source_t *frame_source_open_camera(const char *device);
 
 /* Play a raw recording in a loop at FRAME_RATE_HZ. NULL on failure. */
 frame_source_t *frame_source_open_file(const char *path);
+
+/* Change a recording's playback speed in frames per second (0 = as fast as
+ * possible, e.g. for tests). No effect on the camera. */
+void frame_source_set_rate(frame_source_t *fs, int rate_hz);
 
 /*
  * Wait for the next frame (at most about 200 ms).

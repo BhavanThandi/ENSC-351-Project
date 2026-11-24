@@ -43,10 +43,7 @@
 #define CAMERA_EXPOSURE 800
 #define CAMERA_ANALOGUE_GAIN 225
 
-/* Camera focal length in pixels at 1080p, for our printed tag. Measured with
- * `marker_check <recording> <distance_m>` (1520: tape-measured at 2.0 m). Re-check with a
- * tape measure: stand at 2.0 m and vision_demo should print about 2.0 m. */
-#define FOCAL_PX 1520.0f
+/* FOCAL_PX (the camera's focal length in pixels) is in frame_source.h. */
 /* Smoothing of the distance: 0..1, higher follows changes faster. */
 #define DISTANCE_ALPHA 0.3f
 /* Frames the target may be out of sight before we give up on it (3 s at 15 fps). */
@@ -77,6 +74,22 @@ static const person_box_t *find_box(const person_box_t *boxes, int n, int32_t id
         }
     }
     return NULL;
+}
+
+/* The detection a tracked box came from (the tracker copies the detection's
+ * box, so it overlaps it completely). NULL if none. */
+static const marker_hit_t *hit_for_box(const marker_hit_t *hits, int n, const person_box_t *box)
+{
+    const marker_hit_t *best = NULL;
+    float best_iou = 0.9f;
+    for (int i = 0; i < n; i++) {
+        float iou = box_iou(&hits[i].box, box);
+        if (iou > best_iou) {
+            best_iou = iou;
+            best = &hits[i];
+        }
+    }
+    return best;
 }
 
 /* The box covering the most image (the closest person). */
@@ -161,6 +174,10 @@ static void *vision_loop(void *arg)
 
     int32_t target_id = PERSON_ID_NONE;
     int frames_lost = 0;
+    /* The code printed on the target's tag (-1 = not known yet), and the first
+     * track ID handed out after the target was last seen. */
+    int32_t target_tag = -1;
+    int32_t new_since = 1;
     uint32_t frame = 0;
     uint32_t click_seq = 0;
     uint32_t reid_seq = 0;
@@ -190,6 +207,7 @@ static void *vision_loop(void *arg)
             /* The user clicked a person: make them the target (ignore it if gone). */
             if (tracker_has_id(&tracker, click.person_id) && click.person_id != target_id) {
                 target_id = click.person_id;
+                target_tag = -1; /* learnt when they are next seen */
                 frames_lost = 0;
                 dist_filter_reset(&dist);
             }
@@ -213,21 +231,46 @@ static void *vision_loop(void *arg)
         person_box_t boxes[MAX_PEOPLE];
         int n = tracker_update(&tracker, dets, n_hits, boxes);
 
-        /* 4. Choose / keep the target. */
+        /* 4. The tag's code says who it is. If the target is out of sight and
+         *    exactly one box that appeared since then has the target's code, it
+         *    is the target back: after a hide longer than the tracker remembers,
+         *    or a move too fast for the boxes to overlap. Boxes that were
+         *    already there are left alone, in case two people wear the same tag. */
+        if (target_id != PERSON_ID_NONE && target_tag >= 0 && find_box(boxes, n, target_id) == NULL) {
+            int match = -1;
+            int matches = 0;
+            for (int i = 0; i < n; i++) {
+                const marker_hit_t *hit = hit_for_box(hits, n_hits, &boxes[i]);
+                if (boxes[i].id >= new_since && hit != NULL && hit->tag_id == target_tag) {
+                    match = i;
+                    matches++;
+                }
+            }
+            if (matches == 1) {
+                tracker_rename(&tracker, boxes[match].id, target_id);
+                boxes[match].id = target_id;
+            }
+        }
+
+        /* 5. Choose / keep the target. */
         if (target_id == PERSON_ID_NONE && n > 0) {
             target_id = biggest_box_id(boxes, n); /* nobody chosen yet: take the closest */
             frames_lost = 0;
             dist_filter_reset(&dist);
         }
         const person_box_t *target = (target_id != PERSON_ID_NONE) ? find_box(boxes, n, target_id) : NULL;
+        const marker_hit_t *target_hit = (target != NULL) ? hit_for_box(hits, n_hits, target) : NULL;
         if (target != NULL) {
             frames_lost = 0;
+            target_tag = (target_hit != NULL) ? target_hit->tag_id : -1;
+            new_since = tracker.next_id;
         } else if (target_id != PERSON_ID_NONE && ++frames_lost > TARGET_LOST_FRAMES) {
             target_id = PERSON_ID_NONE; /* gone too long: next frame picks a new one */
+            target_tag = -1;
             dist_filter_reset(&dist);
         }
 
-        /* 5. Publish. */
+        /* 6. Publish. */
         vision_to_behaviour_t to_behaviour = { 0 };
         to_behaviour.frame = frame;
         to_behaviour.target_id = target_id;
@@ -235,7 +278,10 @@ static void *vision_loop(void *arg)
         if (target != NULL) {
             to_behaviour.offset_x = geom_offset_x(target);
             to_behaviour.offset_y = geom_offset_y(target);
-            float d = geom_distance_m(FOCAL_PX, MARKER_TAG_SIZE_M, target->h, FRAME_H);
+            /* Distance from the tag's edge length, which (unlike the upright
+             * box) does not change when the tag is turned in the image. */
+            float side_px = (target_hit != NULL) ? target_hit->side_px : target->h * FRAME_H;
+            float d = geom_distance_m(FOCAL_PX, MARKER_TAG_SIZE_M, side_px / FRAME_H, FRAME_H);
             if (d > 0.0f) {
                 to_behaviour.distance_m = dist_filter_update(&dist, d, DISTANCE_ALPHA);
             }
@@ -251,14 +297,19 @@ static void *vision_loop(void *arg)
         }
         mailbox_publish(s_io.web_out, &to_web);
 
-        /* Re-ID gets each box plus a small RGB crop. The crop pixels live in a ring of
+        /* Re-ID gets each tag box plus a small RGB crop of the torso below it (the
+         * tags all look alike; the clothes don't). The crop pixels live in a ring of
          * buffers owned by `s_crops`; see vision_to_reid.h for how long they stay valid. */
         vision_to_reid_t to_reid = { 0 };
         to_reid.frame = frame;
         to_reid.target_id = target_id;
         to_reid.count = (uint32_t)n;
+        person_box_t torso[MAX_PEOPLE];
+        for (int i = 0; i < n; i++) {
+            torso[i] = crops_torso_box(&boxes[i]);
+        }
         image_crop_t crop[MAX_PEOPLE];
-        crops_fill(s_crops, frame, raw, FRAME_W, FRAME_H, boxes, n, crop);
+        crops_fill(s_crops, frame, raw, FRAME_W, FRAME_H, torso, n, crop);
         for (int i = 0; i < n; i++) {
             to_reid.people[i].box = boxes[i];
             to_reid.people[i].crop = crop[i];
@@ -284,6 +335,11 @@ int vision_init(const vision_io_t *io)
             fprintf(stderr, "[vision] init failed: can't play VISION_RAW_FILE=%s\n", recording);
             vision_cleanup();
             return -1;
+        }
+        /* VISION_RAW_FPS: playback speed (default the camera's 15; 0 = as fast as possible). */
+        const char *fps = getenv("VISION_RAW_FPS");
+        if (fps != NULL && fps[0] != '\0') {
+            frame_source_set_rate(s_source, atoi(fps));
         }
     } else {
         /* The sensor forgets its exposure/gain after every camera setup. */

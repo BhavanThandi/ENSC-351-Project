@@ -92,12 +92,27 @@ int tracker_update(tracker_t *t, const person_box_t *dets, int n_dets,
         }
     }
 
-    /* Detections nobody claimed are new people: give them new IDs. */
-    for (int di = 0; di < n_dets && t->count < MAX_PEOPLE; di++) {
+    /* Detections nobody claimed are new people: give them new IDs. If every
+     * slot is taken, a person in view beats a track not seen this frame: reuse
+     * the slot of the track missed longest. */
+    for (int di = 0; di < n_dets; di++) {
         if (det_used[di]) {
             continue;
         }
-        int ti = t->count++;
+        int ti;
+        if (t->count < MAX_PEOPLE) {
+            ti = t->count++;
+        } else {
+            ti = -1;
+            for (int k = 0; k < t->count; k++) {
+                if (t->missed[k] > 0 && (ti < 0 || t->missed[k] > t->missed[ti])) {
+                    ti = k;
+                }
+            }
+            if (ti < 0) {
+                break; /* all MAX_PEOPLE tracks are in view */
+            }
+        }
         t->box[ti] = dets[di];
         t->box[ti].id = t->next_id++;
         t->missed[ti] = 0;
