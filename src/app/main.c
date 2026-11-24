@@ -3,15 +3,22 @@
  *
  * Creates one mailbox per interface, hands them to the modules, starts every
  * module thread, then waits for Ctrl+C (SIGINT) or SIGTERM and shuts down.
+ *
+ * Watchdog: while waiting, main checks that Balance, Behaviour, Vision and Web
+ * are still publishing. Under systemd (deploy/robot.service) it sends WATCHDOG=1
+ * only while they all are, so a hung module or a frozen program gets `robot`
+ * killed and restarted. Outside systemd it just prints a warning.
  */
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "balance/balance.h"
 #include "behaviour/behaviour.h"
 #include "behaviour/controller.h"
 #include "common/mailbox.h"
+#include "common/sd_notify.h"
 #include "common/time_util.h"
 #include "interfaces/balance_to_behaviour.h"
 #include "interfaces/behaviour_to_balance.h"
@@ -78,6 +85,47 @@ static const struct {
     { "voice", voice_start, voice_stop, voice_cleanup },
 };
 #define NUM_MODULES (sizeof(MODULES) / sizeof(MODULES[0]))
+
+/*
+ * Mailboxes the watchdog watches: each must get a new message at least every
+ * `max_silence_s` once the robot has been up for WATCHDOG_GRACE_S.
+ */
+#define WATCHDOG_GRACE_S 10.0   /* startup: gyro calibration, camera, web server */
+#define WATCHDOG_PET_MS 500     /* WATCHDOG=1 this often (deploy/robot.service has WatchdogSec=3) */
+static struct {
+    mailbox_t *mb;
+    const char *who;
+    double max_silence_s;
+    uint32_t seq;
+    uint64_t last_new_ns;
+} s_watched[] = {
+    { &mb_balance_to_behaviour, "balance", 0.5, 0, 0 },     /* 200 Hz */
+    { &mb_behaviour_to_balance, "behaviour", 0.5, 0, 0 },   /* 50 Hz */
+    { &mb_vision_to_behaviour, "vision", 3.0, 0, 0 },       /* ~9 Hz, 15 Hz without a camera */
+    { &mb_web_to_behaviour, "web", 2.0, 0, 0 },             /* 30 Hz */
+};
+#define NUM_WATCHED (sizeof(s_watched) / sizeof(s_watched[0]))
+
+/* Returns the name of the first module that has gone quiet, or NULL if all are alive. */
+static const char *watchdog_check(uint64_t now_ns)
+{
+    static unsigned char buf[1024]; /* every watched message is smaller */
+    const char *quiet = NULL;
+    for (size_t i = 0; i < NUM_WATCHED; i++) {
+        if (s_watched[i].mb->msg_size > sizeof(buf)) {
+            continue; /* never: all watched messages are small */
+        }
+        if (mailbox_read_latest(s_watched[i].mb, buf, &s_watched[i].seq, NULL) ||
+            s_watched[i].last_new_ns == 0) {
+            s_watched[i].last_new_ns = now_ns;
+        }
+        double silent_s = (double)(now_ns - s_watched[i].last_new_ns) / (double)NS_PER_SEC;
+        if (quiet == NULL && silent_s > s_watched[i].max_silence_s) {
+            quiet = s_watched[i].who;
+        }
+    }
+    return quiet;
+}
 
 static volatile sig_atomic_t s_quit = 0;
 
@@ -176,11 +224,32 @@ int main(void)
         }
     }
 
-    printf("robot running, Ctrl+C to stop\n");
+    printf("robot running, Ctrl+C to stop%s\n",
+           sd_notify_available() ? " (systemd watchdog on)" : "");
+    sd_notify_send("READY=1");
+
+    uint64_t started_ns = time_now_ns(), last_pet_ns = 0;
+    const char *reported = NULL;
     while (!s_quit) {
         time_sleep_ms(100);
-        // TODO(Albert): pet the hardware watchdog here, or from Behaviour.
+        uint64_t now = time_now_ns();
+        const char *quiet = watchdog_check(now);
+        bool in_grace = (double)(now - started_ns) / (double)NS_PER_SEC < WATCHDOG_GRACE_S;
+        if (quiet != NULL && !in_grace) {
+            if (quiet != reported) {
+                fprintf(stderr, "[robot] WATCHDOG: %s has stopped publishing%s\n", quiet,
+                        sd_notify_available() ? "; systemd will restart the robot" : "");
+                reported = quiet;
+            }
+            continue; /* no WATCHDOG=1 */
+        }
+        reported = NULL;
+        if (now - last_pet_ns >= (uint64_t)WATCHDOG_PET_MS * NS_PER_MS) {
+            sd_notify_send("WATCHDOG=1");
+            last_pet_ns = now;
+        }
     }
+    sd_notify_send("STOPPING=1");
     printf("\nshutting down\n");
 
 shutdown:

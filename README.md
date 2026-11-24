@@ -131,6 +131,44 @@ cd /tmp/robot && ./robot
 
 Then open `http://localhost:8080` in a browser on the host, or `http://192.168.7.2:8080` from the host PC when `robot` is running on the board. While developing the webpage you can also start the host build from `src/web/`, which has `static/` in it: `cd src/web && ../../build-host/robot`.
 
+## Running the robot on its own (systemd service)
+
+For the demo the robot can't depend on the laptop: `robot` lives on the board's SD card, starts at power-on, and is restarted if it crashes or hangs. `deploy/` has everything:
+
+```sh
+# on the host: package the cross build (robot, tools, static/, deploy/) and copy it over
+cmake --install build-bby --prefix ~/robot-pkg
+scp -r ~/robot-pkg <user>@192.168.7.2:~/
+
+# on the board: install to /opt/robot, enable at boot and start it
+sudo sh ~/robot-pkg/deploy/install.sh
+```
+
+- **Settings** are in `/opt/robot/robot.env` (drive-only mode, microphone, `WEB_BIND`, ...). Put the webpage token in `/opt/robot/web_token`. Neither file is overwritten by a reinstall.
+- **Log:** `sudo journalctl -u robot -f`. **Restart after a new build:** run `install.sh` again. **Stop it starting at boot** (for development with `sudo ./robot` by hand): `sudo systemctl disable --now robot`.
+- **Watchdog:** `robot` tells systemd it is alive twice a second, but only while Balance, Behaviour, Vision and Web are all still publishing. If any of them hangs, or the whole program freezes, systemd kills it and starts it again after about 3 s (tested: `kill -STOP` the process and it comes back on its own).
+- The camera setup (`beagle-camera-setup`) runs before every start.
+
+### What the robot does
+
+| Situation | Robot |
+|---|---|
+| Starts, nobody connected | **STOP**: balances in place (if stood upright), wheels still |
+| Webpage **Follow** + target visible | follows: turns to keep the target centred, drives to keep the set distance, camera follows the target up/down |
+| Webpage **Follow**, target lost | turns slowly toward where it was last seen for 4 s, then waits in place; follows again when it reappears |
+| Webpage **Manual** | drives from the controller; STOP if the controller is off |
+| Controller left stick moved (any mode) | drives from the controller (it always overrides following); back to the previous mode 1 s after letting go |
+| Controller **B** (Xbox) / Circle (PlayStation) | **kill**: motors off (a balancing robot falls). **START** re-arms |
+| Voice "stop" / "stay" | STOP (balance in place), latched until the page is set to Stop, "follow me", or START |
+| Fall | motors off; when stood back up it balances in place but doesn't drive off (latched like voice stop) |
+| Webpage closed or silent, Balance silent | STOP |
+
+**STOP never turns the motors off**, so stopping never makes the robot fall over; only the kill button and a fall do. The rules are in `src/behaviour/behaviour_logic.h` and every one has a test in `tests/test_behaviour_logic.c`.
+
+### Drive-only mode (stabilizer wheels)
+
+Before balancing is tuned, set `ROBOT_DRIVE_ONLY=1` in `robot.env` (or `ROBOT_DRIVE_ONLY=1 sudo ./robot`; for Balance alone, `sudo ./balance_demo 0 drive`). Balance then just drives the wheels at the commanded speed and turn rate (a speed loop per wheel) and never balances, so the robot must rest on stabilizer wheels. Everything else (following, the controller, the webpage, voice) works the same. Only the motors and encoders are needed; it runs without the IMU or the camera servo.
+
 ## Team conventions
 
 - Work on a branch per feature, e.g. `vision/detection`, and open a pull request into `main`.

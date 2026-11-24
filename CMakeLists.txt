@@ -22,6 +22,7 @@ find_package(Threads REQUIRED)
 add_library(robot_common STATIC
     src/common/mailbox.c
     src/common/module_thread.c
+    src/common/sd_notify.c
     src/common/time_util.c)
 # include/ for interfaces and common headers; src/ for module headers ("balance/balance.h")
 target_include_directories(robot_common PUBLIC include src)
@@ -105,7 +106,10 @@ add_library(robot_vision STATIC
     src/vision/bayer.c
     src/vision/marker.c)
 target_link_libraries(robot_vision PUBLIC robot_apriltag)
-add_library(robot_behaviour STATIC src/behaviour/behaviour.c src/behaviour/controller.c)
+add_library(robot_behaviour STATIC
+    src/behaviour/behaviour.c
+    src/behaviour/behaviour_logic.c
+    src/behaviour/controller.c)
 add_library(robot_web STATIC
     src/web/web.c
     src/web/click_match.c
@@ -165,6 +169,8 @@ target_link_libraries(voice_demo PRIVATE robot_voice)
 # `cmake --install <build dir> --prefix <dir>` copies the programs and the webpage there
 install(TARGETS robot balance_hwcheck balance_demo voice_demo RUNTIME DESTINATION .)
 install(DIRECTORY src/web/static DESTINATION .)
+install(FILES deploy/robot.service deploy/robot.env DESTINATION deploy)
+install(PROGRAMS deploy/install.sh DESTINATION deploy)
 
 # ---- Host-only demo and tests -------------------------------------------------
 if(NOT CMAKE_CROSSCOMPILING)
@@ -243,6 +249,14 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_balance_sim tests/test_balance_sim.c)
     target_link_libraries(test_balance_sim PRIVATE robot_balance_core robot_balance_sim)
     add_test(NAME balance_sim COMMAND test_balance_sim)
+
+    add_executable(test_behaviour_logic tests/test_behaviour_logic.c)
+    target_link_libraries(test_behaviour_logic PRIVATE robot_behaviour m)
+    add_test(NAME behaviour_logic COMMAND test_behaviour_logic)
+
+    add_executable(test_sd_notify tests/test_sd_notify.c)
+    target_link_libraries(test_sd_notify PRIVATE robot_common)
+    add_test(NAME sd_notify COMMAND test_sd_notify)
 
     # Real Balance module on the simulated robot (needs sim hardware)
     if(BALANCE_HW STREQUAL "sim")
