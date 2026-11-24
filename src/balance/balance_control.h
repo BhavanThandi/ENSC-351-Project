@@ -20,6 +20,13 @@
  *   DISABLED  - motors off (enable = false, Behaviour silent, or too far tilted to start)
  *   BALANCING - motors on
  *   FALLEN    - tilted past FALL_ANGLE_DEG; motors off until held upright for RECOVER_TIME_S
+ *
+ * Drive-only mode (balance_control_set_drive_only) skips balancing, for a robot
+ * resting on stabilizer wheels: each wheel runs its own speed loop
+ *
+ *   speed, turn cmd --ramp--> wheel speed targets --> [feedforward + PI per wheel] --> motors
+ *
+ * BALANCING then means "driving", and FALLEN means tipped past DRIVE_TIP_ANGLE_DEG.
  */
 #ifndef BALANCE_BALANCE_CONTROL_H
 #define BALANCE_BALANCE_CONTROL_H
@@ -81,6 +88,8 @@ typedef struct {
     float speed_filtered_mps;
     float upright_time_s;     /* how long we've been near upright while FALLEN */
     uint32_t tick;
+    bool drive_only;          /* see balance_control_set_drive_only */
+    pid_ctrl_t left_drive_pid, right_drive_pid;
 } balance_controller_t;
 
 /* Start in DISABLED with the filter at the accelerometer's tilt, using `gains`
@@ -90,6 +99,14 @@ void balance_control_init(balance_controller_t *c, float initial_accel_tilt_deg,
 
 /* Change gains on the fly. Integrators are kept. */
 void balance_control_set_gains(balance_controller_t *c, const balance_gains_t *gains);
+
+/* Switch drive-only mode on or off (see the top of this file). Goes back to
+ * DISABLED; the next enabled command starts driving or balancing again. */
+void balance_control_set_drive_only(balance_controller_t *c, bool on);
+
+/* True if ROBOT_DRIVE_ONLY is set in the environment (to anything but "" or "0").
+ * balance.c and the simulated hardware both check it. */
+bool balance_drive_only_requested(void);
 
 void balance_control_step(balance_controller_t *c, const balance_inputs_t *in, balance_outputs_t *out);
 

@@ -188,4 +188,18 @@
 #define CMD_TIMEOUT_S 0.25f      /* no command from Behaviour for this long -> motors off */
 #define IMU_MAX_ERRORS 10        /* consecutive failed IMU reads -> motors off */
 
+/* ---- TUNING: drive-only mode -------------------------------------------------- */
+
+/*
+ * Drive-only mode is for running the robot on stabilizer wheels before balancing
+ * works (ROBOT_DRIVE_ONLY=1, or `balance_demo ... drive`). The tilt loop is off:
+ * each wheel gets its own speed loop, a feedforward from MOTOR_MAX_SPEED_MPS plus
+ * PI on that wheel's measured speed. The IMU is optional in this mode; without it
+ * the tilt reads 0. Speed, acceleration and turn limits are the ones above.
+ */
+#define DRIVE_KP 1.0f            /* motor command per m/s of wheel speed error */
+#define DRIVE_KI 3.0f            /* motor command per (m/s x s) */
+#define DRIVE_I_LIMIT 0.3f       /* motor command */
+#define DRIVE_TIP_ANGLE_DEG 45.0f /* tipped over off its stabilizers: motors off */
+
 #endif /* BALANCE_BALANCE_CONFIG_H */

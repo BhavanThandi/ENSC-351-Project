@@ -2,6 +2,8 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "balance/balance_config.h"
 
@@ -74,6 +76,72 @@ void balance_control_init(balance_controller_t *c, float initial_accel_tilt_deg,
     c->speed_filtered_mps = 0.0f;
     c->upright_time_s = 0.0f;
     c->tick = 0;
+    c->drive_only = false;
+    pid_init(&c->left_drive_pid, DRIVE_KP, DRIVE_KI, 0.0f, DRIVE_I_LIMIT, 1.0f);
+    pid_init(&c->right_drive_pid, DRIVE_KP, DRIVE_KI, 0.0f, DRIVE_I_LIMIT, 1.0f);
+}
+
+bool balance_drive_only_requested(void)
+{
+    const char *v = getenv("ROBOT_DRIVE_ONLY");
+    return v != NULL && v[0] != '\0' && strcmp(v, "0") != 0;
+}
+
+void balance_control_set_drive_only(balance_controller_t *c, bool on)
+{
+    c->drive_only = on;
+    c->state = BALANCE_DISABLED;
+    c->speed_setpoint_mps = 0.0f;
+    c->target_tilt_deg = 0.0f;
+}
+
+/* One wheel's speed loop in drive-only mode. */
+static float drive_wheel(pid_ctrl_t *pid, float target_mps, float measured_mps, float dt)
+{
+    if (fabsf(target_mps) < 0.005f && fabsf(measured_mps) < 0.02f) {
+        /* asked to stand still and already still: let go instead of humming */
+        pid_reset(pid);
+        return 0.0f;
+    }
+    float u = target_mps / MOTOR_MAX_SPEED_MPS + pid_update(pid, target_mps - measured_mps, dt);
+    return clampf(add_deadband(clampf(u, -1.0f, 1.0f)), -1.0f, 1.0f);
+}
+
+static void drive_only_step(balance_controller_t *c, const balance_inputs_t *in, float tilt,
+                            bool enabled, balance_outputs_t *out)
+{
+    const behaviour_to_balance_t *cmd = &in->cmd;
+
+    if (fabsf(tilt) > DRIVE_TIP_ANGLE_DEG) {
+        c->state = BALANCE_FALLEN;
+    } else if (!enabled) {
+        c->state = BALANCE_DISABLED;
+    } else if (c->state != BALANCE_BALANCING) {
+        pid_reset(&c->left_drive_pid);
+        pid_reset(&c->right_drive_pid);
+        c->speed_setpoint_mps = 0.0f;
+        c->state = BALANCE_BALANCING;
+    }
+
+    float speed = 0.5f * (in->left_wheel_mps + in->right_wheel_mps);
+    c->speed_filtered_mps += SPEED_FILTER_ALPHA * (speed - c->speed_filtered_mps);
+
+    if (c->state == BALANCE_BALANCING) {
+        float wanted = clampf(cmd->forward_speed_mps, -MAX_SPEED_MPS, MAX_SPEED_MPS);
+        float max_step = MAX_ACCEL_MPS2 * in->dt;
+        c->speed_setpoint_mps += clampf(wanted - c->speed_setpoint_mps, -max_step, max_step);
+
+        /* + turn = left = right wheel faster */
+        float turn = clampf(cmd->turn_rate_dps, -MAX_TURN_RATE_DPS, MAX_TURN_RATE_DPS);
+        float half_diff = turn * DEG_TO_RAD * WHEEL_TRACK_M * 0.5f;
+        out->left_motor = drive_wheel(&c->left_drive_pid, c->speed_setpoint_mps - half_diff,
+                                      in->left_wheel_mps, in->dt);
+        out->right_motor = drive_wheel(&c->right_drive_pid, c->speed_setpoint_mps + half_diff,
+                                       in->right_wheel_mps, in->dt);
+        out->motors_on = true;
+    } else {
+        c->speed_setpoint_mps = 0.0f;
+    }
 }
 
 /* Decide DISABLED / BALANCING / FALLEN for this tick. */
@@ -124,11 +192,22 @@ void balance_control_step(balance_controller_t *c, const balance_inputs_t *in, b
     float tilt = comp_filter_update(&c->filter, in->tilt_rate_dps, in->accel_tilt_deg, in->dt);
     bool enabled = cmd->enable && in->cmd_age_s <= CMD_TIMEOUT_S;
 
-    update_state(c, tilt, enabled, in->dt);
-
     out->left_motor = 0.0f;
     out->right_motor = 0.0f;
     out->motors_on = false;
+
+    if (c->drive_only) {
+        drive_only_step(c, in, tilt, enabled, out);
+        out->servo_deg = clampf(cmd->camera_pitch_deg + tilt, -SERVO_MAX_DEG, SERVO_MAX_DEG);
+        out->tilt_deg = tilt;
+        out->target_tilt_deg = 0.0f;
+        out->fallen = (c->state == BALANCE_FALLEN);
+        out->state = c->state;
+        c->tick++;
+        return;
+    }
+
+    update_state(c, tilt, enabled, in->dt);
 
     /* Outer loop: speed error -> how far to lean. */
     bool outer_tick = (c->tick % BALANCE_SPEED_LOOP_DIV) == 0;
