@@ -109,7 +109,9 @@ target_link_libraries(robot_vision PUBLIC robot_apriltag)
 add_library(robot_behaviour STATIC
     src/behaviour/behaviour.c
     src/behaviour/behaviour_logic.c
-    src/behaviour/controller.c)
+    src/behaviour/controller.c
+    src/behaviour/controller_evdev.c
+    src/behaviour/controller_map.c)
 add_library(robot_web STATIC
     src/web/web.c
     src/web/click_match.c
@@ -165,9 +167,13 @@ add_executable(balance_demo src/balance/tools/balance_demo.c)
 target_link_libraries(balance_demo PRIVATE robot_balance robot_fake)
 add_executable(voice_demo src/voice/tools/voice_demo.c)
 target_link_libraries(voice_demo PRIVATE robot_voice)
+# Controller tool (see src/behaviour/README.md): only the controller module,
+# prints connected/sticks/buttons at 10 Hz
+add_executable(controller_demo src/behaviour/tools/controller_demo.c)
+target_link_libraries(controller_demo PRIVATE robot_behaviour)
 
 # `cmake --install <build dir> --prefix <dir>` copies the programs and the webpage there
-install(TARGETS robot balance_hwcheck balance_demo voice_demo RUNTIME DESTINATION .)
+install(TARGETS robot balance_hwcheck balance_demo voice_demo controller_demo RUNTIME DESTINATION .)
 install(DIRECTORY src/web/static DESTINATION .)
 install(FILES deploy/robot.service deploy/robot.env DESTINATION deploy)
 install(PROGRAMS deploy/install.sh DESTINATION deploy)
@@ -235,6 +241,12 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_reid tests/test_reid.c)
     target_link_libraries(test_reid PRIVATE robot_reid robot_fake)
     add_test(NAME reid COMMAND test_reid)
+
+    add_executable(test_controller_map tests/test_controller_map.c)
+    target_link_libraries(test_controller_map PRIVATE robot_behaviour)
+    add_test(NAME controller_map COMMAND test_controller_map)
+    # No controller: the demo must still run and exit cleanly
+    add_test(NAME controller_demo COMMAND controller_demo -t 1 /nonexistent/event0)
 
     add_test(NAME fake_demo COMMAND fake_demo 2)
 
