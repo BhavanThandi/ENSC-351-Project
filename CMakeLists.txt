@@ -22,6 +22,7 @@ find_package(Threads REQUIRED)
 add_library(robot_common STATIC
     src/common/mailbox.c
     src/common/module_thread.c
+    src/common/sd_notify.c
     src/common/time_util.c)
 # include/ for interfaces and common headers; src/ for module headers ("balance/balance.h")
 target_include_directories(robot_common PUBLIC include src)
@@ -49,7 +50,7 @@ add_library(robot_balance_hw_linux STATIC
     src/balance/hw/pwm.c)
 target_link_libraries(robot_balance_hw_linux PUBLIC robot_common)
 add_library(robot_balance_hw_sim STATIC src/balance/hw/balance_hw_sim.c)
-target_link_libraries(robot_balance_hw_sim PUBLIC robot_balance_sim)
+target_link_libraries(robot_balance_hw_sim PUBLIC robot_balance_sim robot_balance_core)
 
 if(CMAKE_CROSSCOMPILING)
     set(BALANCE_HW_DEFAULT linux)
@@ -105,12 +106,29 @@ add_library(robot_vision STATIC
     src/vision/bayer.c
     src/vision/marker.c)
 target_link_libraries(robot_vision PUBLIC robot_apriltag)
-add_library(robot_behaviour STATIC src/behaviour/behaviour.c src/behaviour/controller.c)
+add_library(robot_behaviour STATIC
+    src/behaviour/behaviour.c
+    src/behaviour/behaviour_logic.c
+    src/behaviour/controller.c
+    src/behaviour/controller_evdev.c
+    src/behaviour/controller_map.c)
+# JPEG writer for the webpage's video (third-party, public domain / MIT; see third_party/stb/).
+# Like robot_apriltag: warnings off, so -Werror applies to our code, not theirs.
+add_library(robot_stb STATIC third_party/stb/stb_image_write_impl.c)
+# Always optimised, even in Debug builds: it is not our code to step through, and -O2 halves
+# the encode time per frame (see src/web/vision_video.h).
+target_compile_options(robot_stb PRIVATE -w -O2)
+target_compile_definitions(robot_stb PUBLIC STBI_WRITE_NO_STDIO)
+target_include_directories(robot_stb SYSTEM PUBLIC third_party/stb)
+target_link_libraries(robot_stb PUBLIC m)
+
 add_library(robot_web STATIC
     src/web/web.c
     src/web/click_match.c
+    src/web/jpeg_encode.c
     src/web/mjpeg_parser.c
     src/web/video_stream.c
+    src/web/vision_video.c
     src/web/web_auth.c
     src/web/web_messages.c)
 find_package(PkgConfig REQUIRED)
@@ -121,6 +139,7 @@ pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c)
 target_link_libraries(robot_web PUBLIC
     PkgConfig::WEBSOCKETS
     PkgConfig::JSONC
+    robot_stb
 )
 add_library(robot_reid STATIC src/reid/reid.c)
 add_library(robot_voice STATIC src/voice/voice.c)
@@ -166,10 +185,16 @@ add_executable(balance_demo src/balance/tools/balance_demo.c)
 target_link_libraries(balance_demo PRIVATE robot_balance robot_fake)
 add_executable(voice_demo src/voice/tools/voice_demo.c)
 target_link_libraries(voice_demo PRIVATE robot_voice)
+# Controller tool (see src/behaviour/README.md): only the controller module,
+# prints connected/sticks/buttons at 10 Hz
+add_executable(controller_demo src/behaviour/tools/controller_demo.c)
+target_link_libraries(controller_demo PRIVATE robot_behaviour)
 
 # `cmake --install <build dir> --prefix <dir>` copies the programs and the webpage there
-install(TARGETS robot balance_hwcheck balance_demo voice_demo RUNTIME DESTINATION .)
+install(TARGETS robot balance_hwcheck balance_demo voice_demo controller_demo RUNTIME DESTINATION .)
 install(DIRECTORY src/web/static DESTINATION .)
+install(FILES deploy/robot.service deploy/robot.env DESTINATION deploy)
+install(PROGRAMS deploy/install.sh DESTINATION deploy)
 
 # ---- Host-only demo and tests -------------------------------------------------
 if(NOT CMAKE_CROSSCOMPILING)
@@ -241,9 +266,23 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(test_video_stream PRIVATE robot_web)
     add_test(NAME video_stream COMMAND test_video_stream)
 
+    add_executable(test_jpeg_encode tests/test_jpeg_encode.c)
+    target_link_libraries(test_jpeg_encode PRIVATE robot_web)
+    add_test(NAME jpeg_encode COMMAND test_jpeg_encode)
+
+    add_executable(test_vision_video tests/test_vision_video.c)
+    target_link_libraries(test_vision_video PRIVATE robot_web)
+    add_test(NAME vision_video COMMAND test_vision_video)
+
     add_executable(test_reid tests/test_reid.c)
     target_link_libraries(test_reid PRIVATE robot_reid robot_fake)
     add_test(NAME reid COMMAND test_reid)
+
+    add_executable(test_controller_map tests/test_controller_map.c)
+    target_link_libraries(test_controller_map PRIVATE robot_behaviour)
+    add_test(NAME controller_map COMMAND test_controller_map)
+    # No controller: the demo must still run and exit cleanly
+    add_test(NAME controller_demo COMMAND controller_demo -t 1 /nonexistent/event0)
 
     add_test(NAME fake_demo COMMAND fake_demo 2)
 
@@ -259,9 +298,18 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(test_balance_sim PRIVATE robot_balance_core robot_balance_sim)
     add_test(NAME balance_sim COMMAND test_balance_sim)
 
+    add_executable(test_behaviour_logic tests/test_behaviour_logic.c)
+    target_link_libraries(test_behaviour_logic PRIVATE robot_behaviour m)
+    add_test(NAME behaviour_logic COMMAND test_behaviour_logic)
+
+    add_executable(test_sd_notify tests/test_sd_notify.c)
+    target_link_libraries(test_sd_notify PRIVATE robot_common)
+    add_test(NAME sd_notify COMMAND test_sd_notify)
+
     # Real Balance module on the simulated robot (needs sim hardware)
     if(BALANCE_HW STREQUAL "sim")
         add_test(NAME balance_demo COMMAND balance_demo 8)
         add_test(NAME balance_demo_hold COMMAND balance_demo 6 hold)
+        add_test(NAME balance_demo_drive COMMAND balance_demo 6 drive)
     endif()
 endif()

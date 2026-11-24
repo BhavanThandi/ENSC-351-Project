@@ -6,8 +6,13 @@
  * reconnects by itself when the connection drops or the pipeline isn't up yet.
  *
  * Host and port can be changed with the WEB_STREAM_HOST / WEB_STREAM_PORT
- * environment variables. Who starts the GStreamer pipeline (and what camera
- * feeds it) is not decided here.
+ * environment variables.
+ *
+ * This is the fallback video source (see web.h). On the robot Vision has the
+ * camera open, so `robot` uses vision_video.c instead; this reader is used when
+ * web_io_t.get_frame is NULL or WEB_VIDEO_SOURCE=tcp, e.g. to show the GStreamer
+ * test pattern. The stream carries no Vision frame numbers, so Web can only tag
+ * these pictures approximately.
  */
 #ifndef WEB_VIDEO_STREAM_H
 #define WEB_VIDEO_STREAM_H

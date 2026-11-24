@@ -111,18 +111,18 @@ One comparison result: `frame`, `person_id` (the detection compared), `target_id
 
 ### `voice_to_behaviour_t` (Voice → Behaviour)
 
-`command` (`VOICE_CMD_NONE` = 0, `FOLLOW`, `STAY`, `STOP`) and `confidence` 0–1. Behaviour decides what to accept: `STOP` always, the others only above a threshold and not while the motors are loud.
+`command` (`VOICE_CMD_NONE` = 0, `FOLLOW`, `STAY`, `STOP`) and `confidence` 0–1. Behaviour decides what to accept: `STOP` always, `FOLLOW` and `STAY` only at confidence 0.5 or more (`VOICE_MIN_CONFIDENCE`), and nothing heard more than 2 s ago. "stop" and "stay" latch a stop (balance in place); "follow me" clears it.
 
 ### `controller_to_behaviour_t` (BT controller → Behaviour)
 
 | Field | Meaning |
 |---|---|
-| `timestamp_ns` | time of the latest controller input |
-| `connected` | controller paired and connected |
+| `timestamp_ns` | time it was published (every 20 ms) |
+| `connected` | controller paired and connected (false: sticks and buttons are zero) |
 | `left_x`, `left_y`, `right_x`, `right_y` | sticks -1..1; x + right, y + **forward/up** |
 | `buttons` | `CTRL_BTN_*` bitmask, 1 = pressed |
 
-The controller always overrides following. Behaviour stops the robot if `connected` is false or `timestamp_ns` gets too old. The controller code lives in `src/behaviour/controller.c`.
+Published at a fixed 50 Hz with the latest state even when nothing changes (a held stick sends no input events), and also while no controller is connected (`connected` = false), so it doubles as a heartbeat. The controller always overrides following: moving the left stick takes over in any webpage mode, until 1 s after it is let go. In webpage mode Manual, Behaviour stops the robot (balances in place) if `connected` is false or the controller goes silent; during an override, a disconnect just ends the override. The controller code lives in `src/behaviour/controller.c`; see [src/behaviour/README.md](../src/behaviour/README.md).
 
 ## Browser ↔ robot messages (owner: Joban)
 
@@ -150,15 +150,16 @@ One WebSocket (`/ws`, protocol `robot-protocol`) on port 8080. The robot pushes 
 - `auth`: the robot answers `{"type":"auth","ok":true|false}`. Five wrong tokens on one connection close it; ten in a row from anywhere disable unlocking for 30 s. The token is never logged. At most 8 browsers can be connected at once.
 - `settings` from a browser that has not unlocked control is ignored, except `"mode": "STOP"`, which is always obeyed (its other fields are ignored).
 - `click`: `frame` is the Vision frame number of the picture the user was looking at. Web checks the click against that frame's boxes (it keeps the last 64 messages, about 2 s at 30 per second), accepting a stored frame up to 3 frame numbers away. A hit becomes a `web_to_vision_t`; a miss, a malformed click, or a click while Vision is silent, is dropped and nothing is published. The page highlights the clicked person as "selecting" until `target_id` confirms it.
-- **Camera frames** are WebSocket *binary* messages: 4 bytes (big-endian) with the Vision frame number Web had when the picture arrived, then one complete JPEG. A slow browser gets only the newest frame.
+- **Camera frames** are WebSocket *binary* messages: 4 bytes (big-endian) with the Vision frame number of the picture, then one complete JPEG (640x360). A slow browser gets only the newest frame. The page picks the boxes with that number (±3) and sends it as the click's `frame`.
 
-### Camera stream (GStreamer → Web)
+### Camera picture (Vision → Web)
 
-Web reads the camera as an MJPEG stream from a GStreamer pipeline ending in `multipartmux ! tcpserversink` (the test pipeline in the README), by default `127.0.0.1:5000` (`WEB_STREAM_HOST` / `WEB_STREAM_PORT` override it). Web only reads the stream; it reconnects by itself if the pipeline restarts. JPEGs larger than 512 KB are dropped (and logged once per connection). **Not decided yet (needs Ishaan):** which process owns the camera and starts that pipeline, since Vision needs the same frames for detection.
+Vision owns the camera. Web gets its pictures through a function, not a mailbox (a frame is 691,200 bytes): `main.c` sets `web_io_t.get_frame = vision_copy_latest_frame` (see `src/vision/README.md`, "Frames for the video stream"). Web's video thread calls it about 15 times a second and, while at least one browser is connected, JPEG-encodes each new frame at quality 70 (`stb_image_write`, vendored in `third_party/stb`, so nothing has to be installed on the board) and tags it with Vision's frame number. That number is exact, so a click always names the picture the user saw. The picture for frame N is ready before Vision publishes the boxes for N, so the page may draw the boxes of N-1 over picture N for a moment until they arrive. The status's `video` is true while Vision gave a new frame number in the last 1.5 s (watched or not); if Vision stops or hangs it turns false.
+
+**Fallback, GStreamer:** with `get_frame` NULL, or `WEB_VIDEO_SOURCE=tcp`, Web instead reads an MJPEG stream from a GStreamer pipeline ending in `multipartmux ! tcpserversink` (the test pipeline in the README), by default `127.0.0.1:5000` (`WEB_STREAM_HOST` / `WEB_STREAM_PORT` override it). It reconnects by itself if the pipeline restarts, and JPEGs larger than 512 KB are dropped. That stream carries no frame number, so those pictures are tagged with the newest Vision frame Web had when they arrived (approximate). It can't be used while Vision has the camera open.
 
 ### Open items
 
-- **Video ↔ frame sync.** The JPEG stream carries no Vision frame number, so Web tags each picture with the newest Vision frame it had when the picture arrived. That is only approximate. If Vision can embed its frame number in the stream, Web should use that.
 - **Status values Web can't see yet.** Showing tilt, measured distance or battery needs more mailboxes into Web (`balance_to_behaviour_t`, `vision_to_behaviour_t`) or new interfaces. Battery has no source at all. Not added until the team agrees it is needed.
 
 ## Fake data

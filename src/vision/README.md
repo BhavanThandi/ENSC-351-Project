@@ -100,6 +100,8 @@ uint32_t frame = vision_copy_latest_frame(rgb);   /* 0 = no frame yet */
 
 `rgb` is RGB888, R first, row by row, no padding, not white-balanced (it leans green). `frame` is numbered like `vision_to_web_t.frame`, and the picture for frame N is available before the boxes for frame N are published. Boxes are 0..1, so they scale to any picture size.
 
+`main.c` passes this function to Web as `web_io_t.get_frame`. Web calls it about 15 times a second from its own video thread, JPEG-encodes each new frame and sends it to the page tagged with this frame number (see `src/web/vision_video.h`).
+
 ## Distance
 
 Distance = `FOCAL_PX` x tag size / tag side in pixels. The side is measured along the tag's edges (from its four corners), not from its upright box, so a tag turned in the image reads the same distance. If the tag is turned away from the camera about one axis (the person turning, or the tag tilted back), the longer pair of opposite edges keeps its length and is used. Turned about both axes, both pairs are shorter and the distance reads too far, by about 1 / cos of the smaller angle (4% at 15 degrees, 15% at 30). The result is smoothed (`DISTANCE_ALPHA` 0.3 in `vision.c`): after a quick move it takes about 9 frames (1 s on the board) to get within 5% of the new distance. A target that was out of sight for more than 3 frames starts with a fresh, unsmoothed distance.

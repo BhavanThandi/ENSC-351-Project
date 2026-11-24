@@ -30,6 +30,7 @@ robot_sim_params_t robot_sim_default_params(void)
         .gyro_noise_dps = 0.1,
         .accel_noise_g = 0.005,
         .counts_per_rev = 1320.0,
+        .stabilizer_deg = 0.0,        /* none: a plain two-wheeled robot */
     };
     return p;
 }
@@ -118,6 +119,16 @@ static void physics_substep(robot_sim_t *s, double dt)
     double x_ddot = (b1 * a22 - a12 * b2) / det;
     double theta_ddot = (a11 * b2 - a21 * b1) / det;
 
+    /* Resting on a stabilizer wheel and being pushed further onto it: the body
+     * can't rotate, so the base just drives (the stabilizer takes the body's weight). */
+    double stop = p->stabilizer_deg * DEG_TO_RAD;
+    bool on_stop = stop > 0.0 && fabs(s->theta) >= stop - 1e-9 && theta_ddot * s->theta >= 0.0;
+    if (on_stop) {
+        theta_ddot = 0.0;
+        s->theta_dot = 0.0;
+        x_ddot = (tau / r - p->rolling_drag * s->x_dot) / (m + M);
+    }
+
     double yaw_ddot = ((tau_right - tau_left) / r * half_track - 0.02 * s->yaw_rate) / p->yaw_inertia;
 
     /* semi-implicit Euler */
@@ -129,6 +140,11 @@ static void physics_substep(robot_sim_t *s, double dt)
     s->yaw += s->yaw_rate * dt;
     s->x_ddot = x_ddot;
     s->theta_ddot = theta_ddot;
+
+    if (stop > 0.0 && fabs(s->theta) > stop) {
+        s->theta = copysign(stop, s->theta); /* landed on a stabilizer */
+        s->theta_dot = 0.0;
+    }
 
     if (fabs(s->theta) >= FLOOR_ANGLE_RAD) {
         /* lying on the ground: stop rotating, skid to a halt */

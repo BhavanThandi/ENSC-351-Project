@@ -131,6 +131,45 @@ cd /tmp/robot && ./robot
 
 Then open `http://localhost:8080` in a browser on the host, or `http://192.168.7.2:8080` from the host PC when `robot` is running on the board. While developing the webpage you can also start the host build from `src/web/`, which has `static/` in it: `cd src/web && ../../build-host/robot`.
 
+## Running the robot on its own (systemd service)
+
+For the demo the robot can't depend on the laptop: `robot` lives on the board's SD card, starts at power-on, and is restarted if it crashes or hangs. `deploy/` has everything:
+
+```sh
+# on the host: package the cross build (robot, tools, static/, deploy/) and copy it over
+cmake --install build-bby --prefix ~/robot-pkg
+scp -r ~/robot-pkg <user>@192.168.7.2:~/
+
+# on the board: install to /opt/robot, enable at boot and start it
+sudo sh ~/robot-pkg/deploy/install.sh
+```
+
+- **Settings** are in `/opt/robot/robot.env` (drive-only mode, microphone, `WEB_BIND`, ...). Put the webpage token in `/opt/robot/web_token`. Neither file is overwritten by a reinstall.
+- **Log:** `sudo journalctl -u robot -f`. **Restart after a new build:** run `install.sh` again. **Stop it starting at boot** (for development with `sudo ./robot` by hand): `sudo systemctl disable --now robot`.
+- **Watchdog:** `robot` tells systemd it is alive twice a second, but only while Balance and Behaviour are still publishing. If either hangs, or the whole program freezes, systemd kills it and starts it again: about 3 s to notice, 2 s before restarting, then the camera setup and the 2.5 s gyro calibration (tested in the VM: `kill -STOP` the process and it comes back on its own). If Balance is the one that hung, `robot` turns the motors off itself first, and the service zeroes the motor outputs before every start and after every stop (`balance_hwcheck off`), because the PWM outputs keep their last value when a program dies. A silent Vision or Web is only logged; the robot keeps balancing and the controller keeps working.
+- The camera setup (`beagle-camera-setup`) runs before every start.
+
+### What the robot does
+
+| Situation | Robot |
+|---|---|
+| Starts, nobody connected | **STOP**: balances in place (if stood upright), wheels still |
+| Webpage **Follow** + target visible | follows: turns to keep the target centred, drives to keep the set distance, camera follows the target up/down |
+| Webpage **Follow**, target lost | turns slowly toward where it was last seen for 4 s, then waits in place; follows again when it reappears |
+| Webpage **Manual** | drives from the controller; STOP if the controller is off |
+| Controller left stick moved (any mode) | drives from the controller (it always overrides following); back to the previous mode 1 s after letting go |
+| Controller **B** (Xbox) / Circle (PlayStation) | **kill**: motors off (a balancing robot falls). **START** re-arms |
+| Voice "stop" / "stay" | STOP (balance in place), even while someone holds the controller stick. Latched until the page is switched to Stop (press Stop, then Follow), "follow me", or START |
+| Fall | motors off; when stood back up it balances in place but doesn't drive off (latched like voice stop) |
+| Webpage closed or silent | STOP (the controller still drives) |
+| Balance silent | STOP |
+
+**STOP never turns the motors off**, so stopping never makes the robot fall over; only the kill button and a fall do. The rules are in `src/behaviour/behaviour_logic.h` and every one has a test in `tests/test_behaviour_logic.c`.
+
+### Drive-only mode (stabilizer wheels)
+
+Before balancing is tuned, set `ROBOT_DRIVE_ONLY=1` in `robot.env` (or `ROBOT_DRIVE_ONLY=1 sudo ./robot`; for Balance alone, `sudo ./balance_demo 0 drive`). Balance then just drives the wheels at the commanded speed and turn rate (a speed loop per wheel) and never balances, so the robot must rest on stabilizer wheels. Everything else (following, the controller, the webpage, voice) works the same. Only the motors and encoders are needed; it runs without the IMU or the camera servo.
+
 ## Team conventions
 
 - Work on a branch per feature, e.g. `vision/detection`, and open a pull request into `main`.
@@ -179,7 +218,9 @@ Note: This demonstrates hardware JPEG/MJPEG encoding, not H.264 encoding.
 
 ### Showing the stream in the webpage
 
-The robot program's Web module connects to that stream as a TCP client (default `127.0.0.1:5000`; set `WEB_STREAM_HOST` / `WEB_STREAM_PORT` to change it), takes the newest JPEG, and pushes it to every open browser over the WebSocket. Start the GStreamer pipeline above on the board (same machine as `robot`), then open `http://192.168.7.2:8080` from the host. If the pipeline is not running the page says "no signal" and Web keeps retrying; restarting the pipeline brings the picture back by itself. Message formats are in [docs/interfaces.md](docs/interfaces.md).
+In `robot`, Vision has the camera open, so a GStreamer pipeline can't use it at the same time. Web therefore makes the video itself: about 15 times a second it takes Vision's newest frame (640x360, `vision_copy_latest_frame`), encodes it as a JPEG on its own thread (`stb_image_write`, vendored in `third_party/stb`; nothing to install; only while a browser is connected), and pushes it to every open browser over the WebSocket, tagged with Vision's frame number so the boxes line up with the picture. Just start `robot` and open `http://192.168.7.2:8080` from the host. If Vision has no frames (no camera, or it stopped) the page says "no signal".
+
+The GStreamer stream is still supported as a fallback, e.g. to check the test pattern above in the page without Vision: start `robot` (or `web_demo`) with `WEB_VIDEO_SOURCE=tcp` and Web connects to the pipeline as a TCP client instead (default `127.0.0.1:5000`; `WEB_STREAM_HOST` / `WEB_STREAM_PORT` change it), retrying until it is up. Message formats are in [docs/interfaces.md](docs/interfaces.md).
 
 ### Security: who can control the robot
 
@@ -193,14 +234,15 @@ The webpage and the robot talk over a WebSocket on port 8080. Without protection
 
 ### Developing the webpage on the host (fake boxes)
 
-`web_demo` (host build only) runs the real Web module with **simulated** detection boxes (the fake scene from `fake/`). It does not start `robot`, Behaviour, Balance, the controller or any motor; it only prints the clicks and mode changes it would send on. It prints the control token on start (or set `ROBOT_WEB_TOKEN`). Like `robot`, it serves `static/` from the folder it is started in, so start it from `src/web`:
+`web_demo` (host build only) runs the real Web module with **simulated** detection boxes (the fake scene from `fake/`) and a **simulated** camera picture drawn from those boxes (a filled "person" under each box, with "SIMULATED" and the frame number on it), sent through the same encoder as on the robot. It does not start `robot`, Behaviour, Balance, the controller or any motor; it only prints the clicks and mode changes it would send on. It prints the control token on start (or set `ROBOT_WEB_TOKEN`). Like `robot`, it serves `static/` from the folder it is started in, so start it from `src/web`:
 
 ```sh
 cmake -S . -B build-host
 cmake --build build-host --target web_demo
-# optional picture: a GStreamer test pattern on the host
-gst-launch-1.0 videotestsrc is-live=true ! video/x-raw,width=640,height=480,framerate=15/1 ! videoconvert ! jpegenc ! multipartmux ! tcpserversink host=127.0.0.1 port=5000 sync=false &
 cd src/web && ../../build-host/web_demo        # then open http://localhost:8080/?demo=1
+# or, to show a GStreamer test pattern instead of the simulated picture:
+gst-launch-1.0 videotestsrc is-live=true ! video/x-raw,width=640,height=480,framerate=15/1 ! videoconvert ! jpegenc ! multipartmux ! tcpserversink host=127.0.0.1 port=5000 sync=false &
+cd src/web && WEB_VIDEO_SOURCE=tcp ../../build-host/web_demo
 ```
 
 Open the page with `?demo=1` (the address `web_demo` prints). The page then shows a "SIMULATED DATA" banner, "SIMULATED DETECTIONS" on the picture and "receiving SIMULATED detections" in the status panel, so fake boxes cannot be mistaken for real ones. If you open `src/web/static/index.html` straight from disk, with no program running, the page animates fake boxes from `mock.js` and labels them the same way. When the page is served by `robot` (without `?demo`) every box, status and picture comes from the robot.

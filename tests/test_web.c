@@ -2,7 +2,8 @@
  * test_web.c - checks the Web module's message handling without a network:
  * JSON settings (independent fields, validation), the heartbeat timestamp,
  * who may control the robot (token, view-only browsers, STOP for everyone), the controlling-browser
- * count that decides when to STOP, and click -> person matching.
+ * count that decides when to STOP, click -> person matching, and the choice of video source
+ * (Vision's frames tagged with their real frame number, or GStreamer with WEB_VIDEO_SOURCE=tcp).
  */
 #include <stdio.h>
 #include <string.h>
@@ -358,6 +359,74 @@ static void test_click_flow(void)
     mailbox_destroy(&behaviour);
 }
 
+/* A fake Vision camera for test_video_source: always frame 77, a flat grey picture. */
+static uint32_t fake_get_frame(uint8_t *rgb)
+{
+    memset(rgb, 128, WEB_VIDEO_RGB_BYTES);
+    return 77;
+}
+
+static void test_video_source(void)
+{
+    mailbox_t vision, click, behaviour;
+    CHECK(mailbox_init(&vision, sizeof(vision_to_web_t)) == 0);
+    CHECK(mailbox_init(&click, sizeof(web_to_vision_t)) == 0);
+    CHECK(mailbox_init(&behaviour, sizeof(web_to_behaviour_t)) == 0);
+    web_io_t io = { .vision_in = &vision, .click_out = &click, .behaviour_out = &behaviour };
+
+    /* which source: Vision's frames when there is get_frame, unless WEB_VIDEO_SOURCE=tcp */
+    CHECK(web_init_headless(&io) == 0);
+    CHECK(!web_video_uses_vision());
+    io.get_frame = fake_get_frame;
+    CHECK(web_init_headless(&io) == 0);
+    CHECK(web_video_uses_vision());
+    CHECK(setenv("WEB_VIDEO_SOURCE", "tcp", 1) == 0);
+    CHECK(web_init_headless(&io) == 0);
+    CHECK(!web_video_uses_vision());
+    CHECK(setenv("WEB_VIDEO_SOURCE", "vision", 1) == 0);
+    CHECK(web_init_headless(&io) == 0);
+    CHECK(web_video_uses_vision());
+    CHECK(setenv("WEB_VIDEO_SOURCE", "nonsense", 1) == 0); /* warned about, then ignored */
+    CHECK(web_init_headless(&io) == 0);
+    CHECK(web_video_uses_vision());
+    CHECK(unsetenv("WEB_VIDEO_SOURCE") == 0);
+
+    /* run it (no network) with no browser connected: the camera counts as live, but nothing is
+     * encoded or queued */
+    CHECK(web_init_headless(&io) == 0);
+    vision_to_web_t boxes = { .frame = 80, .target_id = PERSON_ID_NONE };
+    mailbox_publish(&vision, &boxes);
+    CHECK(!web_video_live());
+    CHECK(web_video_header_frame() == 0);
+    CHECK(web_start() == 0);
+    for (int waited = 0; waited < 2000 && !web_video_live(); waited += 10) {
+        time_sleep_ms(10);
+    }
+    CHECK(web_video_live()); /* the status's "video" follows the Vision source, watched or not */
+    time_sleep_ms(200);
+    web_stop();
+    CHECK(web_video_header_frame() == 0);
+    CHECK(!web_video_live()); /* stopped */
+
+    /* with a browser connected: Vision's boxes are at frame 80, but the picture is frame 77, and
+     * the picture must carry 77, the frame it really is, not the newest boxes' number */
+    web_conn_t viewer;
+    make_viewer(&viewer); /* while the web thread is stopped: the client count is the web thread's */
+    CHECK(web_start() == 0);
+    for (int waited = 0; waited < 2000 && !web_video_live(); waited += 10) {
+        time_sleep_ms(10);
+    }
+    time_sleep_ms(200); /* a few web loop ticks to queue the picture */
+    web_stop();
+    CHECK(web_video_header_frame() == 77);
+    web_client_closed(&viewer);
+
+    web_cleanup();
+    mailbox_destroy(&vision);
+    mailbox_destroy(&click);
+    mailbox_destroy(&behaviour);
+}
+
 int main(void)
 {
     /* the module needs its mailboxes for the click test only, but initialising it first
@@ -380,6 +449,7 @@ int main(void)
     mailbox_destroy(&vision);
     mailbox_destroy(&click);
     mailbox_destroy(&behaviour);
+    test_video_source(); /* last: it starts and cleans up the module */
     printf("test_web: all checks passed\n");
     return 0;
 }
