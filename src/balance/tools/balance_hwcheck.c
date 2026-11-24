@@ -7,6 +7,8 @@
  *   balance_hwcheck motor left 0.2   run one motor at a duty (-1..1) for 1 s
  *   balance_hwcheck motor right -0.2
  *   balance_hwcheck servo 20         move the camera servo to an angle
+ *   balance_hwcheck off              set every motor output to 0 and disable it (the robot
+ *                                    service runs this after a crash; see deploy/robot.service)
  *
  * Each check opens only the hardware it needs, so it works before every pin
  * in balance_config.h is right.
@@ -35,7 +37,7 @@ static void on_signal(int sig)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: balance_hwcheck imu | enc | motor <left|right> <duty> | servo <deg>\n");
+    fprintf(stderr, "usage: balance_hwcheck imu | enc | motor <left|right> <duty> | servo <deg> | off\n");
     return 2;
 }
 
@@ -125,6 +127,15 @@ int main(int argc, char **argv)
 {
     if (argc < 2) {
         return usage();
+    }
+
+    if (strcmp(argv[1], "off") == 0) {
+        /* Sysfs PWM keeps its last duty when a program dies, so after a crash the
+         * motors could keep running. Opening the outputs sets duty 0; closing disables them. */
+        unsigned failed = bhw_open_parts(BHW_MOTORS);
+        bhw_cleanup();
+        printf("%s\n", failed ? "motor outputs: some could not be opened" : "motor outputs off");
+        return failed ? 1 : 0;
     }
 
     /* Open only what this check needs, so a wrong pin for one part doesn't block

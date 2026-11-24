@@ -1,5 +1,20 @@
 # Behaviour and controller
 
+## Behaviour
+
+Decides what the robot does, 50 times a second, from Vision, Balance, the webpage, voice and the controller, and sends Balance a speed, a turn rate, a camera pitch and `enable`.
+
+| File | What it does |
+|---|---|
+| `behaviour.c` | The module thread: read every mailbox (with its publish time), run the logic, publish to Balance, log mode changes |
+| `behaviour_logic.c` | All the rules, with no threads or I/O (modes, stop rules, following, searching, controller override) |
+| `behaviour_config.h` | Every number: speeds, gains, deadbands, timeouts |
+
+Modes: **STOP** (balance in place, the default), **FOLLOW**, **SEARCH** (target lost: turn toward where it was last seen for 4 s, then wait), **MANUAL** (controller) and **KILLED** (motors off, controller B; START re-arms). STOP never turns the motors off, so stopping never makes the robot fall. The full list of rules is at the top of `behaviour_logic.h`, and the table in the top-level README ("What the robot does") shows them from the user's side. Every rule has a test in `tests/test_behaviour_logic.c`.
+
+Following: turn rate = −60°/s × `offset_x` (60°/s at the image edge, ignored within ±0.05 of centre); speed = 0.5 × (distance − set distance) outside a ±0.15 m deadband, at most 0.4 m/s forward and 0.2 m/s backward. Turn commands are rate-limited; Balance ramps the speed. Tune these in `behaviour_config.h` once the robot follows on the floor.
+
+To see Behaviour work without hardware: `./build-host/fake_demo` (real Behaviour, fake everything else), or the full `robot` on the host.
 ## Controller
 
 Reads a game controller (Xbox or PlayStation, Bluetooth or USB) through Linux evdev (`/dev/input/event*`) and publishes `controller_to_behaviour_t` for Behaviour (see [docs/interfaces.md](../../docs/interfaces.md)).

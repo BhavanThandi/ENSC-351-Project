@@ -38,6 +38,7 @@ typedef struct {
     double gyro_noise_dps;
     double accel_noise_g;
     double counts_per_rev;
+    double stabilizer_deg;    /* > 0: stabilizer wheels stop the body tipping past this (drive-only) */
 } robot_sim_params_t;
 
 typedef struct {
