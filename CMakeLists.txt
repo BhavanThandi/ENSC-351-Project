@@ -112,11 +112,23 @@ add_library(robot_behaviour STATIC
     src/behaviour/controller.c
     src/behaviour/controller_evdev.c
     src/behaviour/controller_map.c)
+# JPEG writer for the webpage's video (third-party, public domain / MIT; see third_party/stb/).
+# Like robot_apriltag: warnings off, so -Werror applies to our code, not theirs.
+add_library(robot_stb STATIC third_party/stb/stb_image_write_impl.c)
+# Always optimised, even in Debug builds: it is not our code to step through, and -O2 halves
+# the encode time per frame (see src/web/vision_video.h).
+target_compile_options(robot_stb PRIVATE -w -O2)
+target_compile_definitions(robot_stb PUBLIC STBI_WRITE_NO_STDIO)
+target_include_directories(robot_stb SYSTEM PUBLIC third_party/stb)
+target_link_libraries(robot_stb PUBLIC m)
+
 add_library(robot_web STATIC
     src/web/web.c
     src/web/click_match.c
+    src/web/jpeg_encode.c
     src/web/mjpeg_parser.c
     src/web/video_stream.c
+    src/web/vision_video.c
     src/web/web_auth.c
     src/web/web_messages.c)
 find_package(PkgConfig REQUIRED)
@@ -127,6 +139,7 @@ pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c)
 target_link_libraries(robot_web PUBLIC
     PkgConfig::WEBSOCKETS
     PkgConfig::JSONC
+    robot_stb
 )
 add_library(robot_reid STATIC src/reid/reid.c)
 add_library(robot_voice STATIC src/voice/voice.c)
@@ -237,6 +250,14 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_video_stream tests/test_video_stream.c)
     target_link_libraries(test_video_stream PRIVATE robot_web)
     add_test(NAME video_stream COMMAND test_video_stream)
+
+    add_executable(test_jpeg_encode tests/test_jpeg_encode.c)
+    target_link_libraries(test_jpeg_encode PRIVATE robot_web)
+    add_test(NAME jpeg_encode COMMAND test_jpeg_encode)
+
+    add_executable(test_vision_video tests/test_vision_video.c)
+    target_link_libraries(test_vision_video PRIVATE robot_web)
+    add_test(NAME vision_video COMMAND test_vision_video)
 
     add_executable(test_reid tests/test_reid.c)
     target_link_libraries(test_reid PRIVATE robot_reid robot_fake)

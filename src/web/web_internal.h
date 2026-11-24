@@ -45,5 +45,12 @@ bool web_vision_fresh(void);
 int32_t web_handle_click(uint32_t frame, float x, float y);
 /* Copy of the settings that web_loop publishes to Behaviour. */
 void web_get_settings(web_to_behaviour_t *out);
+/* True if the video comes from web_io_t.get_frame (chosen by web_init / web_init_headless). */
+bool web_video_uses_vision(void);
+/* The status's "video" flag: the active video source has had a frame in the last 1.5 s. */
+bool web_video_live(void);
+/* The Vision frame number in the header of the newest picture queued for the browsers, 0 if
+ * none. Only call it while the web thread is stopped (it reads the web thread's buffer). */
+uint32_t web_video_header_frame(void);
 
 #endif /* WEB_WEB_INTERNAL_H */
