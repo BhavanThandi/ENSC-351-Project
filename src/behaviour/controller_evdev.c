@@ -22,7 +22,7 @@ void controller_reader_init(controller_reader_t *r, int fd, bool log_keys)
     r->log_keys = log_keys;
 }
 
-int controller_evdev_open(const char *path, controller_map_t *m, bool swap_north_west,
+int controller_evdev_open(const char *path, controller_map_t *m, int swap_override,
                           bool require_gamepad, char *name, size_t name_len)
 {
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -55,7 +55,11 @@ int controller_evdev_open(const char *path, controller_map_t *m, bool swap_north
         }
     }
 
-    controller_map_init(m, swap_north_west);
+    struct input_id id = { 0 };
+    if (ioctl(fd, EVIOCGID, &id) < 0) {
+        id.vendor = 0; /* unknown: no automatic swap */
+    }
+    controller_map_init(m, controller_map_swap_for(id.vendor, swap_override));
     for (unsigned int code = 0; code < ABS_CNT; code++) {
         struct input_absinfo info;
         if (controller_map_test_bit(abs_bits, code) && ioctl(fd, EVIOCGABS(code), &info) == 0) {
@@ -77,7 +81,7 @@ static int compare_int(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-int controller_evdev_find(controller_map_t *m, bool swap_north_west, char *path, size_t path_len,
+int controller_evdev_find(controller_map_t *m, int swap_override, char *path, size_t path_len,
                           char *name, size_t name_len, int *denied)
 {
     if (denied != NULL) {
@@ -107,7 +111,7 @@ int controller_evdev_find(controller_map_t *m, bool swap_north_west, char *path,
 
     for (size_t i = 0; i < count; i++) {
         snprintf(path, path_len, INPUT_DIR "/event%d", numbers[i]);
-        int fd = controller_evdev_open(path, m, swap_north_west, true, name, name_len);
+        int fd = controller_evdev_open(path, m, swap_override, true, name, name_len);
         if (fd >= 0) {
             return fd;
         }
@@ -140,7 +144,8 @@ int controller_evdev_resync(int fd, controller_map_t *m)
     return 0;
 }
 
-static void apply_event(controller_reader_t *r, controller_map_t *m, const struct input_event *ev)
+/* Returns 0, or -1 if the state couldn't be re-read after SYN_DROPPED. */
+static int apply_event(controller_reader_t *r, controller_map_t *m, const struct input_event *ev)
 {
     if (r->log_keys && ev->type == EV_KEY && ev->value != 2) {
         printf("[controller] key 0x%03x %s -> bits 0x%03x\n", (unsigned int)ev->code,
@@ -149,9 +154,10 @@ static void apply_event(controller_reader_t *r, controller_map_t *m, const struc
         fflush(stdout);
     }
     if (controller_map_apply(m, ev) == CONTROLLER_MAP_RESYNC) {
-        /* if this fails the device is probably gone; the next read() will say so */
-        (void)controller_evdev_resync(r->fd, m);
+        /* the pre-drop state is stale; without a resync, don't trust the device */
+        return controller_evdev_resync(r->fd, m);
     }
+    return 0;
 }
 
 int controller_evdev_read(controller_reader_t *r, controller_map_t *m)
@@ -178,7 +184,10 @@ int controller_evdev_read(controller_reader_t *r, controller_map_t *m)
         for (size_t off = 0; off < whole; off += ev_size) {
             struct input_event ev;
             memcpy(&ev, r->buf + off, ev_size);
-            apply_event(r, m, &ev);
+            if (apply_event(r, m, &ev) != 0) {
+                r->buf_len = 0;
+                return -1;
+            }
         }
         /* keep a partial event for next time */
         memmove(r->buf, r->buf + whole, r->buf_len - whole);

@@ -1,7 +1,8 @@
 /*
  * test_controller_map.c - the controller's evdev mapping (sticks, triggers,
- * buttons, SYN_DROPPED), its read loop fed through a pipe, and the module's
- * 50 Hz "not connected" heartbeat when there is no controller.
+ * buttons, X/Y swap, first-report guard, SYN_DROPPED), its read loop fed
+ * through a pipe, and the module's 50 Hz "not connected" heartbeat when
+ * there is no controller.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -58,10 +59,17 @@ static void set_bit(unsigned long *bits, unsigned int bit)
     bits[bit / CONTROLLER_BITS_PER_LONG] |= 1UL << (bit % CONTROLLER_BITS_PER_LONG);
 }
 
+/* A map that has already seen the pad's first report (see test_first_report). */
+static void fresh(controller_map_t *m, bool swap)
+{
+    controller_map_init(m, swap);
+    apply(m, EV_SYN, SYN_REPORT, 0);
+}
+
 /* Wired xpad layout: sticks -32768..32767, triggers on Z/RZ 0..255 (xpadneo: 0..1023). */
 static void setup_xpad(controller_map_t *m, bool swap)
 {
-    controller_map_init(m, swap);
+    fresh(m, swap);
     controller_map_set_axis(m, ABS_X, XPAD_MIN, XPAD_MAX, 0);
     controller_map_set_axis(m, ABS_Y, XPAD_MIN, XPAD_MAX, 0);
     controller_map_set_axis(m, ABS_RX, XPAD_MIN, XPAD_MAX, 0);
@@ -139,7 +147,7 @@ static void test_sticks_and_y_flip(void)
     CHECK(near(s.right_x, 0.5f) && near(s.right_y, 0.5f));
 
     /* Bluetooth HID range: 0..65535, up = 0 */
-    controller_map_init(&m, false);
+    fresh(&m, false);
     controller_map_set_axis(&m, ABS_X, HID_MIN, HID_MAX, 32768);
     controller_map_set_axis(&m, ABS_Y, HID_MIN, HID_MAX, 32768);
     s = state(&m);
@@ -173,7 +181,7 @@ static void test_trigger_axes(void)
     CHECK(state(&m).buttons == 0);
 
     /* Bluetooth HID layout: right stick on Z/RZ, triggers on BRAKE (L2) / GAS (R2) */
-    controller_map_init(&m, false);
+    fresh(&m, false);
     controller_map_set_axis(&m, ABS_X, HID_MIN, HID_MAX, 32768);
     controller_map_set_axis(&m, ABS_Y, HID_MIN, HID_MAX, 32768);
     controller_map_set_axis(&m, ABS_Z, HID_MIN, HID_MAX, 32768);
@@ -197,7 +205,7 @@ static void test_trigger_axes(void)
     CHECK(state(&m).buttons == CTRL_BTN_L2);
 
     /* digital trigger keys */
-    controller_map_init(&m, false);
+    fresh(&m, false);
     apply(&m, EV_KEY, BTN_TL2, 1);
     apply(&m, EV_KEY, BTN_TR2, 1);
     CHECK(state(&m).buttons == (CTRL_BTN_L2 | CTRL_BTN_R2));
@@ -226,7 +234,7 @@ static void test_buttons(void)
 
     for (int swap = 0; swap <= 1; swap++) {
         controller_map_t m;
-        controller_map_init(&m, swap != 0);
+        fresh(&m, swap != 0);
         uint32_t all = 0;
         for (size_t i = 0; i < n; i++) {
             uint32_t want = swap ? CASES[i].swapped_bit : CASES[i].bit;
@@ -250,7 +258,7 @@ static void test_buttons(void)
 
     /* unmapped keys do nothing */
     controller_map_t m;
-    controller_map_init(&m, false);
+    fresh(&m, false);
     apply(&m, EV_KEY, BTN_MODE, 1);
     apply(&m, EV_KEY, BTN_THUMBL, 1);
     apply(&m, EV_KEY, KEY_A, 1);
@@ -380,23 +388,116 @@ static void test_read_loop_pipe(void)
     CHECK(controller_evdev_read(&r, &m) == 0);
     CHECK((state(&m).buttons & CTRL_BTN_START) != 0);
 
-    /* SYN_DROPPED: events up to the next SYN_REPORT are thrown away. (The resync
-     * ioctls fail on a pipe, so the state just stays as it was.) */
-    const struct input_event batch2[] = {
-        ev(EV_SYN, SYN_DROPPED, 0), ev(EV_KEY, BTN_EAST, 1), ev(EV_ABS, ABS_X, XPAD_MIN),
-        ev(EV_SYN, SYN_REPORT, 0),  ev(EV_KEY, BTN_TL, 1),   ev(EV_SYN, SYN_REPORT, 0),
-    };
-    write_events(fds[1], batch2, sizeof(batch2) / sizeof(batch2[0]));
-    CHECK(controller_evdev_read(&r, &m) == 0);
-    s = state(&m);
-    CHECK((s.buttons & CTRL_BTN_EAST) == 0);
-    CHECK((s.buttons & CTRL_BTN_L1) != 0);
-    CHECK(s.left_x == 1.0f);
-
     /* the writer going away (like the device being unplugged) reads as "gone" */
     close(fds[1]);
     CHECK(controller_evdev_read(&r, &m) == -1);
     close(fds[0]);
+
+    /* SYN_DROPPED: events up to the next SYN_REPORT are thrown away, then the
+     * state is re-read with ioctls. Those fail on a pipe, which must count as
+     * "gone" rather than keeping the stale pre-drop state. */
+    CHECK(pipe(fds) == 0);
+    CHECK(fcntl(fds[0], F_SETFL, O_NONBLOCK) == 0);
+    setup_xpad(&m, false);
+    controller_reader_init(&r, fds[0], false);
+    const struct input_event batch2[] = {
+        ev(EV_KEY, BTN_TL, 1),      ev(EV_SYN, SYN_REPORT, 0), ev(EV_SYN, SYN_DROPPED, 0),
+        ev(EV_KEY, BTN_EAST, 1),    ev(EV_ABS, ABS_X, XPAD_MIN), ev(EV_SYN, SYN_REPORT, 0),
+        ev(EV_KEY, BTN_SOUTH, 1),   ev(EV_SYN, SYN_REPORT, 0),
+    };
+    write_events(fds[1], batch2, sizeof(batch2) / sizeof(batch2[0]));
+    CHECK(controller_evdev_read(&r, &m) == -1);
+    s = state(&m);
+    CHECK(s.buttons == CTRL_BTN_L1); /* nothing from the dropped window or after it */
+    CHECK(s.left_x == 0.0f);
+    close(fds[1]);
+    close(fds[0]);
+}
+
+/* HID pads can report every axis as 0 (= full left/forward) until their first
+ * input report: publish nothing pressed until a SYN_REPORT has arrived. */
+static void test_first_report(void)
+{
+    controller_map_t m;
+    controller_map_init(&m, false);
+    controller_map_set_axis(&m, ABS_X, HID_MIN, HID_MAX, 0); /* placeholder 0 = full left */
+    controller_map_set_axis(&m, ABS_Y, HID_MIN, HID_MAX, 0); /* = full forward */
+    controller_map_set_axis(&m, ABS_GAS, 0, 1023, 0);
+    CHECK(!m.got_report);
+
+    /* the resync at open time doesn't count as a report */
+    unsigned long keys[CONTROLLER_BIT_LONGS(KEY_CNT)] = { 0 };
+    int32_t abs_values[ABS_CNT] = { 0 };
+    set_bit(keys, BTN_SOUTH);
+    controller_map_resync(&m, keys, abs_values);
+    CHECK(!m.got_report);
+    controller_to_behaviour_t s = state(&m);
+    CHECK(s.left_x == 0.0f && s.left_y == 0.0f && s.right_x == 0.0f && s.right_y == 0.0f);
+    CHECK(s.buttons == 0);
+
+    /* events before the first SYN_REPORT are stored but not shown */
+    apply(&m, EV_ABS, ABS_X, 32768);
+    apply(&m, EV_ABS, ABS_Y, 32768);
+    apply(&m, EV_ABS, ABS_GAS, 1023);
+    CHECK(state(&m).buttons == 0);
+
+    apply(&m, EV_SYN, SYN_REPORT, 0);
+    CHECK(m.got_report);
+    s = state(&m);
+    CHECK(s.left_x == 0.0f && s.left_y == 0.0f);
+    CHECK(s.buttons == (CTRL_BTN_SOUTH | CTRL_BTN_R2));
+    apply(&m, EV_ABS, ABS_Y, HID_MIN);
+    CHECK(state(&m).left_y == 1.0f);
+
+    /* a SYN_DROPPED + resync later doesn't clear it */
+    apply(&m, EV_SYN, SYN_DROPPED, 0);
+    struct input_event report = ev(EV_SYN, SYN_REPORT, 0);
+    CHECK(controller_map_apply(&m, &report) == CONTROLLER_MAP_RESYNC);
+    abs_values[ABS_X] = HID_MAX;
+    controller_map_resync(&m, keys, abs_values);
+    CHECK(m.got_report);
+    CHECK(state(&m).left_x == 1.0f);
+
+    /* a new connection (init) starts over */
+    controller_map_init(&m, false);
+    CHECK(!m.got_report);
+}
+
+static void test_swap_choice(void)
+{
+    /* unset: automatic, on for Microsoft (Xbox) pads only */
+    CHECK(controller_map_parse_swap(NULL) == CONTROLLER_SWAP_AUTO);
+    CHECK(controller_map_parse_swap("") == CONTROLLER_SWAP_AUTO);
+    CHECK(controller_map_swap_for(CONTROLLER_VENDOR_MICROSOFT, CONTROLLER_SWAP_AUTO));
+    CHECK(controller_map_swap_for(0x045e, CONTROLLER_SWAP_AUTO));
+    CHECK(!controller_map_swap_for(0x054c, CONTROLLER_SWAP_AUTO)); /* Sony */
+    CHECK(!controller_map_swap_for(0, CONTROLLER_SWAP_AUTO));      /* unknown */
+
+    /* "0" forces it off, even for an Xbox pad */
+    CHECK(controller_map_parse_swap("0") == CONTROLLER_SWAP_OFF);
+    CHECK(!controller_map_swap_for(CONTROLLER_VENDOR_MICROSOFT, CONTROLLER_SWAP_OFF));
+    CHECK(!controller_map_swap_for(0x054c, CONTROLLER_SWAP_OFF));
+
+    /* "1" (or anything else) forces it on, even for a PlayStation pad */
+    CHECK(controller_map_parse_swap("1") == CONTROLLER_SWAP_ON);
+    CHECK(controller_map_parse_swap("yes") == CONTROLLER_SWAP_ON);
+    CHECK(controller_map_swap_for(0x054c, CONTROLLER_SWAP_ON));
+    CHECK(controller_map_swap_for(CONTROLLER_VENDOR_MICROSOFT, CONTROLLER_SWAP_ON));
+
+    /* auto on an Xbox pad: physical X (left) sends BTN_X = BTN_NORTH -> WEST,
+     * physical Y (top) sends BTN_Y = BTN_WEST -> NORTH */
+    controller_map_t m;
+    fresh(&m, controller_map_swap_for(CONTROLLER_VENDOR_MICROSOFT, CONTROLLER_SWAP_AUTO));
+    apply(&m, EV_KEY, BTN_X, 1);
+    CHECK(state(&m).buttons == CTRL_BTN_WEST);
+    apply(&m, EV_KEY, BTN_X, 0);
+    apply(&m, EV_KEY, BTN_Y, 1);
+    CHECK(state(&m).buttons == CTRL_BTN_NORTH);
+
+    /* auto on a PlayStation pad (hid-playstation is positional): no swap */
+    fresh(&m, controller_map_swap_for(0x054c, CONTROLLER_SWAP_AUTO));
+    apply(&m, EV_KEY, BTN_NORTH, 1); /* Triangle */
+    CHECK(state(&m).buttons == CTRL_BTN_NORTH);
 }
 
 static void test_open_errors(void)
@@ -405,12 +506,14 @@ static void test_open_errors(void)
     char name[64];
 
     errno = 0;
-    CHECK(controller_evdev_open("/nonexistent/event0", &m, false, false, name, sizeof(name)) == -1);
+    CHECK(controller_evdev_open("/nonexistent/event0", &m, CONTROLLER_SWAP_AUTO, false, name,
+                                sizeof(name)) == -1);
     CHECK(errno == ENOENT);
 
     /* opens fine but isn't an input device */
     errno = 0;
-    CHECK(controller_evdev_open("/dev/null", &m, false, false, name, sizeof(name)) == -1);
+    CHECK(controller_evdev_open("/dev/null", &m, CONTROLLER_SWAP_AUTO, false, name,
+                                sizeof(name)) == -1);
     CHECK(errno == ENOTTY);
 }
 
@@ -459,6 +562,8 @@ int main(void)
     test_buttons();
     test_syn_dropped();
     test_is_gamepad();
+    test_first_report();
+    test_swap_choice();
     test_read_loop_pipe();
     test_open_errors();
     test_module_heartbeat("/nonexistent/event0");

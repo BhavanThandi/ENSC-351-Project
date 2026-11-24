@@ -19,7 +19,9 @@ Tests: `tests/test_controller_map.c` (mapping, the read loop fed through a pipe,
 - **50 Hz heartbeat.** The latest state is published every 20 ms even if nothing changed (a held stick sends no events; Behaviour treats input older than 250 ms as stale). With no controller it publishes `connected = false` with zero sticks and buttons at the same rate.
 - **Disconnect / reconnect.** When the pad turns off or Bluetooth drops, the device disappears: the module prints `disconnected`, publishes `connected = false`, and looks for a pad once a second. It is fine to start `robot` with no controller; it says so once and keeps looking quietly.
 - **Sticks.** Scaled from each axis's own range (wired xpad: −32768..32767; Bluetooth HID: 0..65535) to −1..1 around the centre and clamped. y is flipped so pushed forward = +1. Values within ±0.02 of centre are reported as 0; the real deadzone is Behaviour's. Left stick = `ABS_X`/`ABS_Y`, right stick = `ABS_RX`/`ABS_RY` (or `ABS_Z`/`ABS_RZ` on pads that have no `ABS_RX` but report triggers as `ABS_BRAKE`/`ABS_GAS`).
-- **Lost events.** On `SYN_DROPPED` (the kernel's buffer overflowed) it ignores events up to the next `SYN_REPORT`, then re-reads every axis and button from the device.
+- **Out of range.** If a Bluetooth pad goes out of range (rather than being turned off), the kernel may keep its event device, and the last stick values, for a few seconds until the Bluetooth link supervision timeout. During that time it still looks `connected`, so releasing the stick or pressing **B** (`EAST`, Behaviour's kill button) is the reliable way to stop.
+- **First report.** Bluetooth HID pads can report every axis as 0 (which reads as full left / full forward) until they send their first input report. Sticks and buttons are published as zero until the first `SYN_REPORT` arrives (`connected` is already true).
+- **Lost events.** On `SYN_DROPPED` (the kernel's buffer overflowed) it ignores events up to the next `SYN_REPORT`, then re-reads every axis and button from the device. If that re-read fails, the pad is treated as disconnected.
 
 ### Buttons
 
@@ -29,22 +31,24 @@ Named by position, so the same bit means the same place on any pad:
 |---|---|---|---|
 | `CTRL_BTN_SOUTH` | `BTN_SOUTH` (= `BTN_A`) | A | Cross |
 | `CTRL_BTN_EAST` | `BTN_EAST` (= `BTN_B`) | B | Circle |
-| `CTRL_BTN_WEST` | `BTN_WEST` (= `BTN_Y`!) | X | Square |
-| `CTRL_BTN_NORTH` | `BTN_NORTH` (= `BTN_X`!) | Y | Triangle |
+| `CTRL_BTN_WEST` | PlayStation: `BTN_WEST`; Xbox: `BTN_X` (swapped, see below) | X | Square |
+| `CTRL_BTN_NORTH` | PlayStation: `BTN_NORTH`; Xbox: `BTN_Y` (swapped, see below) | Y | Triangle |
 | `CTRL_BTN_L1` / `R1` | `BTN_TL` / `BTN_TR` | LB / RB | L1 / R1 |
 | `CTRL_BTN_L2` | `ABS_Z` or `ABS_BRAKE` past half travel, or `BTN_TL2` | LT | L2 |
 | `CTRL_BTN_R2` | `ABS_RZ` or `ABS_GAS` past half travel, or `BTN_TR2` | RT | R2 |
 | `CTRL_BTN_SELECT` | `BTN_SELECT` | View | Share / Create |
 | `CTRL_BTN_START` | `BTN_START` | Menu | Options |
 
-**North/West swap.** In the kernel headers `BTN_NORTH` is the same code as `BTN_X` and `BTN_WEST` the same as `BTN_Y`. The kernel's gamepad convention (`Documentation/input/gamepad.rst`) says `BTN_NORTH` is the *top* button and `BTN_WEST` the *left* one, and that is the default here. Some drivers instead send `BTN_X` for the Xbox "X" button (left) and `BTN_Y` for "Y" (top), which comes out swapped. If pressing Xbox **X** (left) shows `NORTH` in `controller_demo`, run with `CONTROLLER_SWAP_NORTH_WEST=1`.
+**North/West swap.** In the kernel headers `BTN_NORTH` is the same code as `BTN_X` (0x133) and `BTN_WEST` the same as `BTN_Y` (0x134). The kernel's gamepad convention (`Documentation/input/gamepad.rst`) says `BTN_NORTH` is the *top* button and `BTN_WEST` the *left* one, and `hid-playstation` follows it. Every Xbox driver does not: `xpad` (USB), `hid-microsoft`/`hid-generic` (Bluetooth) and `xpadneo` all send `BTN_X` for the left **X** button and `BTN_Y` for the top **Y** button, which read positionally would be swapped. So the module checks the device's vendor ID (`EVIOCGID`) and swaps the two for Microsoft pads (vendor `0x045e`), printing `Xbox pad: swapping X/Y to positional` when it connects. `CONTROLLER_SWAP_NORTH_WEST` overrides this either way. Check with `controller_demo`: Xbox **X** (left) should show `WEST` and **Y** (top) `NORTH`.
+
+**Old Xbox One S firmware.** Under `hid-generic`, Menu and View may arrive as `BTN_TR`/`BTN_TL` (so they light up `R1`/`L1`) instead of `BTN_START`/`BTN_SELECT`. Check with `controller_demo -r`; updating the pad's firmware (Xbox Accessories app) or using xpadneo fixes it.
 
 ### Environment variables
 
 | Variable | Effect |
 |---|---|
 | `CONTROLLER_DEVICE=/dev/input/eventN` | Use this device instead of searching (handy if two pads are paired). A `/dev/input/by-id/...-event-joystick` path (USB) keeps working if the numbers change |
-| `CONTROLLER_SWAP_NORTH_WEST=1` | Swap the top (`NORTH`) and left (`WEST`) buttons, see above |
+| `CONTROLLER_SWAP_NORTH_WEST` | Unset: swap `BTN_NORTH`/`BTN_WEST` for Xbox pads only (see above). `1`: always swap. `0`: never swap |
 | `CONTROLLER_DEBUG=1` | Print the evdev code and resulting bit of every button press |
 
 The input devices belong to root and the `input` group. `robot` runs as root on the board; to use `controller_demo` as a normal user, `sudo usermod -aG input $USER` and log in again.
@@ -71,7 +75,7 @@ If it pairs but keeps disconnecting, or never shows up as an input device:
 - Older Xbox One pads over Bluetooth Classic need ERTM off: `echo Y | sudo tee /sys/module/bluetooth/parameters/disable_ertm` (to keep it, put `options bluetooth disable_ertm=1` in `/etc/modprobe.d/xbox.conf`). Updating the pad's firmware (Xbox Accessories app) to the BLE firmware avoids this.
 - The out-of-tree [xpadneo](https://github.com/atar-axis/xpadneo) driver gives the most complete Xbox Bluetooth support; this code works with it, `hid-microsoft` or `hid-generic` alike.
 
-A **USB cable** works too (the `xpad` driver for Xbox, `hid-playstation` for PlayStation): it is the same evdev code path, nothing to configure. A PlayStation pad pairs the same way (hold Share/Create + PS until the light bar flashes).
+A **USB cable** works too (the `xpad` driver for Xbox, `hid-playstation` for PlayStation): it is the same evdev code path. An Xbox pad on `xpad` still reports X/Y the non-positional way; the automatic swap covers it because the vendor ID is the same. A PlayStation pad pairs the same way (hold Share/Create + PS until the light bar flashes).
 
 ### Checking a pad with `controller_demo`
 

@@ -43,16 +43,25 @@ typedef struct {
     controller_axis_info_t axis[ABS_CNT];
     int32_t raw[ABS_CNT]; /* latest raw value of each axis */
     uint32_t key_buttons; /* CTRL_BTN_* set by EV_KEY events */
-    bool swap_north_west; /* CONTROLLER_SWAP_NORTH_WEST */
+    bool swap_north_west; /* see controller_map_button_bit() */
     bool dropping;        /* after SYN_DROPPED: ignore events up to the next SYN_REPORT */
+    bool got_report;      /* a SYN_REPORT has arrived since init: the raw values are real */
 } controller_map_t;
+
+/* Microsoft's USB vendor ID: Xbox pads, wired (xpad) or Bluetooth. */
+#define CONTROLLER_VENDOR_MICROSOFT 0x045e
+
+/* CONTROLLER_SWAP_NORTH_WEST values */
+#define CONTROLLER_SWAP_AUTO (-1) /* unset: swap for Xbox pads only */
+#define CONTROLLER_SWAP_OFF 0
+#define CONTROLLER_SWAP_ON 1
 
 typedef enum {
     CONTROLLER_MAP_OK,
     CONTROLLER_MAP_RESYNC, /* events were dropped: read the full state and call controller_map_resync() */
 } controller_map_result_t;
 
-/* Forget every axis and button. swap_north_west: see controller_map_button_bit(). */
+/* Forget every axis and button (and got_report). swap_north_west: see controller_map_button_bit(). */
 void controller_map_init(controller_map_t *m, bool swap_north_west);
 
 /* Record one axis the device has, with its range and current value. */
@@ -70,7 +79,11 @@ controller_map_result_t controller_map_apply(controller_map_t *m, const struct i
 void controller_map_resync(controller_map_t *m, const unsigned long *key_bits,
                            const int32_t abs_values[ABS_CNT]);
 
-/* Fill out's sticks and buttons (timestamp_ns and connected are left alone). */
+/*
+ * Fill out's sticks and buttons (timestamp_ns and connected are left alone).
+ * All zero until the first SYN_REPORT: HID pads can report every axis as 0
+ * (= full left/forward) until they send their first input report.
+ */
 void controller_map_state(const controller_map_t *m, controller_to_behaviour_t *out);
 
 /* Raw stick value -> -1..1 around the centre of the range, clamped, small values snapped to 0. */
@@ -85,6 +98,18 @@ bool controller_map_trigger_pressed(const controller_axis_info_t *axis, int32_t 
  * button); swap_north_west swaps them for drivers that report them the other way.
  */
 uint32_t controller_map_button_bit(unsigned int code, bool swap_north_west);
+
+/*
+ * Whether to swap BTN_NORTH/BTN_WEST for a device. Xbox drivers (xpad,
+ * hid-microsoft, hid-generic, xpadneo) send BTN_X (= BTN_NORTH) for the left X
+ * button and BTN_Y (= BTN_WEST) for the top Y button, so AUTO swaps for
+ * Microsoft pads; hid-playstation is already positional.
+ * override: CONTROLLER_SWAP_AUTO, _OFF or _ON.
+ */
+bool controller_map_swap_for(uint16_t vendor, int override);
+
+/* CONTROLLER_SWAP_NORTH_WEST string -> override: NULL/empty = AUTO, "0" = OFF, anything else = ON. */
+int controller_map_parse_swap(const char *env_value);
 
 /* True if bit is set in an EVIOCGBIT/EVIOCGKEY style bit array. */
 bool controller_map_test_bit(const unsigned long *bits, unsigned int bit);

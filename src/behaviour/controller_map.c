@@ -49,12 +49,32 @@ uint32_t controller_map_button_bit(unsigned int code, bool swap_north_west)
     }
 }
 
+bool controller_map_swap_for(uint16_t vendor, int override)
+{
+    if (override == CONTROLLER_SWAP_OFF) {
+        return false;
+    }
+    if (override == CONTROLLER_SWAP_ON) {
+        return true;
+    }
+    return vendor == CONTROLLER_VENDOR_MICROSOFT;
+}
+
+int controller_map_parse_swap(const char *env_value)
+{
+    if (env_value == NULL || env_value[0] == '\0') {
+        return CONTROLLER_SWAP_AUTO;
+    }
+    return strcmp(env_value, "0") == 0 ? CONTROLLER_SWAP_OFF : CONTROLLER_SWAP_ON;
+}
+
 controller_map_result_t controller_map_apply(controller_map_t *m, const struct input_event *ev)
 {
     if (m->dropping) {
         /* the state is unknown until the next SYN_REPORT; then the caller re-reads it */
         if (ev->type == EV_SYN && ev->code == SYN_REPORT) {
             m->dropping = false;
+            m->got_report = true;
             return CONTROLLER_MAP_RESYNC;
         }
         return CONTROLLER_MAP_OK;
@@ -64,6 +84,8 @@ controller_map_result_t controller_map_apply(controller_map_t *m, const struct i
     case EV_SYN:
         if (ev->code == SYN_DROPPED) {
             m->dropping = true;
+        } else if (ev->code == SYN_REPORT) {
+            m->got_report = true;
         }
         break;
     case EV_KEY: {
@@ -148,6 +170,13 @@ static bool trigger(const controller_map_t *m, unsigned int code)
 
 void controller_map_state(const controller_map_t *m, controller_to_behaviour_t *out)
 {
+    if (!m->got_report) {
+        /* raw values may be the kernel's placeholder 0s, not the pad's real state */
+        out->left_x = out->left_y = out->right_x = out->right_y = 0.0f;
+        out->buttons = 0;
+        return;
+    }
+
     /* No ABS_RX/ABS_RY but separate GAS/BRAKE triggers: the right stick is on Z/RZ. */
     bool right_on_z = !(m->axis[ABS_RX].present && m->axis[ABS_RY].present) &&
                       m->axis[ABS_Z].present && m->axis[ABS_RZ].present &&

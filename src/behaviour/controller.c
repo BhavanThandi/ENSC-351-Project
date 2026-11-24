@@ -9,7 +9,8 @@
  *
  * Environment:
  *   CONTROLLER_DEVICE=/dev/input/eventN   use this device instead of searching
- *   CONTROLLER_SWAP_NORTH_WEST=1          swap the top and left buttons (see README)
+ *   CONTROLLER_SWAP_NORTH_WEST=1 / 0      force the top/left button swap on / off
+ *                                         (unset: on for Xbox pads only, see README)
  *   CONTROLLER_DEBUG=1                    print every button's evdev code
  * See src/behaviour/README.md.
  */
@@ -38,7 +39,7 @@ static module_thread_t s_thread;
 static controller_reader_t s_reader = { .fd = -1 };
 static controller_map_t s_map;
 static const char *s_device_path; /* CONTROLLER_DEVICE, or NULL to search */
-static bool s_swap_north_west;
+static int s_swap_override; /* CONTROLLER_SWAP_AUTO/_OFF/_ON */
 static bool s_log_keys;
 static bool s_quiet; /* "no controller" already logged; stay quiet until the next connect */
 
@@ -50,12 +51,12 @@ static bool env_flag(const char *name)
 
 static void try_connect(void)
 {
-    char path[64];
+    char path[256];
     char name[128] = "unknown";
     int fd;
 
     if (s_device_path != NULL) {
-        fd = controller_evdev_open(s_device_path, &s_map, s_swap_north_west, false, name,
+        fd = controller_evdev_open(s_device_path, &s_map, s_swap_override, false, name,
                                    sizeof(name));
         if (fd < 0 && !s_quiet) {
             printf("[controller] can't open %s (%s); retrying every second\n", s_device_path,
@@ -64,7 +65,7 @@ static void try_connect(void)
         snprintf(path, sizeof(path), "%s", s_device_path);
     } else {
         int denied = 0;
-        fd = controller_evdev_find(&s_map, s_swap_north_west, path, sizeof(path), name,
+        fd = controller_evdev_find(&s_map, s_swap_override, path, sizeof(path), name,
                                    sizeof(name), &denied);
         if (fd < 0 && !s_quiet) {
             printf("[controller] no gamepad found in /dev/input; looking again every second\n");
@@ -84,6 +85,13 @@ static void try_connect(void)
     controller_reader_init(&s_reader, fd, s_log_keys);
     s_quiet = false;
     printf("[controller] connected: %s (%s)\n", name, path);
+    if (s_swap_override != CONTROLLER_SWAP_AUTO) {
+        printf("[controller] CONTROLLER_SWAP_NORTH_WEST=%d: X/Y (north/west) swap %s\n",
+               s_swap_override, s_map.swap_north_west ? "on" : "off");
+    } else if (s_map.swap_north_west) {
+        printf("[controller] Xbox pad: swapping X/Y to positional "
+               "(CONTROLLER_SWAP_NORTH_WEST=0 to undo)\n");
+    }
     fflush(stdout);
 }
 
@@ -91,7 +99,7 @@ static void disconnect(void)
 {
     close(s_reader.fd);
     s_reader.fd = -1;
-    controller_map_init(&s_map, s_swap_north_west); /* zero sticks and buttons */
+    controller_map_init(&s_map, false); /* zero sticks and buttons */
     s_quiet = true; /* the disconnect is the one message until it comes back */
     printf("[controller] disconnected; looking again every second\n");
     fflush(stdout);
@@ -171,14 +179,11 @@ int controller_init(const controller_io_t *io)
 
     const char *dev = getenv("CONTROLLER_DEVICE");
     s_device_path = (dev != NULL && dev[0] != '\0') ? dev : NULL;
-    s_swap_north_west = env_flag("CONTROLLER_SWAP_NORTH_WEST");
+    s_swap_override = controller_map_parse_swap(getenv("CONTROLLER_SWAP_NORTH_WEST"));
     s_log_keys = env_flag("CONTROLLER_DEBUG");
     s_quiet = false;
-    controller_map_init(&s_map, s_swap_north_west);
+    controller_map_init(&s_map, false);
     controller_reader_init(&s_reader, -1, s_log_keys);
-    if (s_swap_north_west) {
-        printf("[controller] CONTROLLER_SWAP_NORTH_WEST: BTN_NORTH and BTN_WEST swapped\n");
-    }
     return 0;
 }
 
