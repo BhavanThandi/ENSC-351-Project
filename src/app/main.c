@@ -4,10 +4,13 @@
  * Creates one mailbox per interface, hands them to the modules, starts every
  * module thread, then waits for Ctrl+C (SIGINT) or SIGTERM and shuts down.
  *
- * Watchdog: while waiting, main checks that Balance, Behaviour, Vision and Web
- * are still publishing. Under systemd (deploy/robot.service) it sends WATCHDOG=1
- * only while they all are, so a hung module or a frozen program gets `robot`
- * killed and restarted. Outside systemd it just prints a warning.
+ * Watchdog: while waiting, main checks that the modules are still publishing.
+ * Under systemd (deploy/robot.service) it sends WATCHDOG=1 only while Balance and
+ * Behaviour are, so if either hangs (or the whole program freezes) systemd kills
+ * `robot` and starts it again; if Balance is the one that hung, main first turns
+ * the motors off itself. A silent Vision or Web is only logged: Behaviour already
+ * treats their silence as "target lost" / "no webpage", so the robot keeps
+ * balancing and the controller keeps working. Outside systemd it only logs.
  */
 #include <signal.h>
 #include <stddef.h>
@@ -66,8 +69,9 @@ static const struct {
 #define NUM_MAILBOXES (sizeof(MAILBOXES) / sizeof(MAILBOXES[0]))
 
 /*
- * Start order. Balance is first so it's running (motors off, enable = false)
- * before anything sends it commands; it is also stopped first on shutdown so
+ * Start order. Balance is first so it's running before anything sends it
+ * commands (it keeps the motors off until the first command, then balances or
+ * drives as Behaviour says); it is also stopped first on shutdown so
  * the motors go off as soon as possible.
  */
 static const struct {
@@ -96,21 +100,24 @@ static struct {
     mailbox_t *mb;
     const char *who;
     double max_silence_s;
+    bool restart;        /* true: going quiet restarts the robot; false: just log it */
     uint32_t seq;
     uint64_t last_new_ns;
+    bool reported;
 } s_watched[] = {
-    { &mb_balance_to_behaviour, "balance", 0.5, 0, 0 },     /* 200 Hz */
-    { &mb_behaviour_to_balance, "behaviour", 0.5, 0, 0 },   /* 50 Hz */
-    { &mb_vision_to_behaviour, "vision", 3.0, 0, 0 },       /* ~9 Hz, 15 Hz without a camera */
-    { &mb_web_to_behaviour, "web", 2.0, 0, 0 },             /* 30 Hz */
+    { &mb_balance_to_behaviour, "balance", 0.5, true, 0, 0, false },   /* 200 Hz */
+    { &mb_behaviour_to_balance, "behaviour", 0.5, true, 0, 0, false }, /* 50 Hz */
+    { &mb_vision_to_behaviour, "vision", 3.0, false, 0, 0, false },    /* ~9 Hz, 15 Hz without a camera */
+    { &mb_web_to_behaviour, "web", 2.0, false, 0, 0, false },          /* 30 Hz */
 };
 #define NUM_WATCHED (sizeof(s_watched) / sizeof(s_watched[0]))
 
-/* Returns the name of the first module that has gone quiet, or NULL if all are alive. */
-static const char *watchdog_check(uint64_t now_ns)
+/* Look at every watched module, log the ones that went quiet or came back, and
+ * return the first quiet one that needs a restart (NULL if none). */
+static const char *watchdog_check(uint64_t now_ns, bool in_grace)
 {
     static unsigned char buf[1024]; /* every watched message is smaller */
-    const char *quiet = NULL;
+    const char *fatal = NULL;
     for (size_t i = 0; i < NUM_WATCHED; i++) {
         if (s_watched[i].mb->msg_size > sizeof(buf)) {
             continue; /* never: all watched messages are small */
@@ -120,11 +127,22 @@ static const char *watchdog_check(uint64_t now_ns)
             s_watched[i].last_new_ns = now_ns;
         }
         double silent_s = (double)(now_ns - s_watched[i].last_new_ns) / (double)NS_PER_SEC;
-        if (quiet == NULL && silent_s > s_watched[i].max_silence_s) {
-            quiet = s_watched[i].who;
+        bool quiet = !in_grace && silent_s > s_watched[i].max_silence_s;
+        if (quiet && !s_watched[i].reported) {
+            fprintf(stderr, "[robot] WATCHDOG: %s has stopped publishing%s\n", s_watched[i].who,
+                    !s_watched[i].restart   ? "; carrying on without it"
+                    : sd_notify_available() ? "; motors off, systemd will restart the robot"
+                                            : "; motors off");
+            s_watched[i].reported = true;
+        } else if (!quiet && s_watched[i].reported) {
+            fprintf(stderr, "[robot] WATCHDOG: %s is publishing again\n", s_watched[i].who);
+            s_watched[i].reported = false;
+        }
+        if (quiet && s_watched[i].restart && fatal == NULL) {
+            fatal = s_watched[i].who;
         }
     }
-    return quiet;
+    return fatal;
 }
 
 static volatile sig_atomic_t s_quit = 0;
@@ -229,21 +247,17 @@ int main(void)
     sd_notify_send("READY=1");
 
     uint64_t started_ns = time_now_ns(), last_pet_ns = 0;
-    const char *reported = NULL;
     while (!s_quit) {
         time_sleep_ms(100);
         uint64_t now = time_now_ns();
-        const char *quiet = watchdog_check(now);
         bool in_grace = (double)(now - started_ns) / (double)NS_PER_SEC < WATCHDOG_GRACE_S;
-        if (quiet != NULL && !in_grace) {
-            if (quiet != reported) {
-                fprintf(stderr, "[robot] WATCHDOG: %s has stopped publishing%s\n", quiet,
-                        sd_notify_available() ? "; systemd will restart the robot" : "");
-                reported = quiet;
+        const char *fatal = watchdog_check(now, in_grace);
+        if (fatal != NULL) {
+            if (strcmp(fatal, "balance") == 0) {
+                balance_emergency_stop(); /* the balance thread can't do it any more */
             }
-            continue; /* no WATCHDOG=1 */
+            continue; /* no WATCHDOG=1: systemd restarts the robot */
         }
-        reported = NULL;
         if (now - last_pet_ns >= (uint64_t)WATCHDOG_PET_MS * NS_PER_MS) {
             sd_notify_send("WATCHDOG=1");
             last_pet_ns = now;

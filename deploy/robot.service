@@ -13,7 +13,8 @@ Wants=network-online.target
 
 [Service]
 # robot sends READY=1 when every module has started, then WATCHDOG=1 twice a
-# second while Balance, Behaviour, Vision and Web are all still publishing.
+# second while Balance and Behaviour are still publishing (a silent Vision or Web
+# is only logged: the robot keeps balancing and the controller still works).
 Type=notify
 NotifyAccess=main
 WatchdogSec=3
@@ -21,6 +22,10 @@ Restart=always
 RestartSec=2
 WorkingDirectory=/opt/robot
 EnvironmentFile=-/opt/robot/robot.env
+# Sysfs PWM keeps its last duty when a process dies, so zero the motor outputs
+# before every start and after every stop, crash or watchdog kill.
+ExecStartPre=-/opt/robot/balance_hwcheck off
+ExecStopPost=-/opt/robot/balance_hwcheck off
 # The camera device disappears after every boot; '-' means a failure here
 # doesn't stop the robot (it runs without vision instead).
 ExecStartPre=-/bin/sh -c 'command -v beagle-camera-setup >/dev/null && beagle-camera-setup'

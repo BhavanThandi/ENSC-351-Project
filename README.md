@@ -146,7 +146,7 @@ sudo sh ~/robot-pkg/deploy/install.sh
 
 - **Settings** are in `/opt/robot/robot.env` (drive-only mode, microphone, `WEB_BIND`, ...). Put the webpage token in `/opt/robot/web_token`. Neither file is overwritten by a reinstall.
 - **Log:** `sudo journalctl -u robot -f`. **Restart after a new build:** run `install.sh` again. **Stop it starting at boot** (for development with `sudo ./robot` by hand): `sudo systemctl disable --now robot`.
-- **Watchdog:** `robot` tells systemd it is alive twice a second, but only while Balance, Behaviour, Vision and Web are all still publishing. If any of them hangs, or the whole program freezes, systemd kills it and starts it again after about 3 s (tested: `kill -STOP` the process and it comes back on its own).
+- **Watchdog:** `robot` tells systemd it is alive twice a second, but only while Balance and Behaviour are still publishing. If either hangs, or the whole program freezes, systemd kills it and starts it again: about 3 s to notice, 2 s before restarting, then the camera setup and the 2.5 s gyro calibration (tested in the VM: `kill -STOP` the process and it comes back on its own). If Balance is the one that hung, `robot` turns the motors off itself first, and the service zeroes the motor outputs before every start and after every stop (`balance_hwcheck off`), because the PWM outputs keep their last value when a program dies. A silent Vision or Web is only logged; the robot keeps balancing and the controller keeps working.
 - The camera setup (`beagle-camera-setup`) runs before every start.
 
 ### What the robot does
@@ -159,9 +159,10 @@ sudo sh ~/robot-pkg/deploy/install.sh
 | Webpage **Manual** | drives from the controller; STOP if the controller is off |
 | Controller left stick moved (any mode) | drives from the controller (it always overrides following); back to the previous mode 1 s after letting go |
 | Controller **B** (Xbox) / Circle (PlayStation) | **kill**: motors off (a balancing robot falls). **START** re-arms |
-| Voice "stop" / "stay" | STOP (balance in place), latched until the page is set to Stop, "follow me", or START |
+| Voice "stop" / "stay" | STOP (balance in place), even while someone holds the controller stick. Latched until the page is switched to Stop (press Stop, then Follow), "follow me", or START |
 | Fall | motors off; when stood back up it balances in place but doesn't drive off (latched like voice stop) |
-| Webpage closed or silent, Balance silent | STOP |
+| Webpage closed or silent | STOP (the controller still drives) |
+| Balance silent | STOP |
 
 **STOP never turns the motors off**, so stopping never makes the robot fall over; only the kill button and a fall do. The rules are in `src/behaviour/behaviour_logic.h` and every one has a test in `tests/test_behaviour_logic.c`.
 

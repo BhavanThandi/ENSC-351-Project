@@ -277,6 +277,38 @@ static void test_controller_override(void)
     CHECK(r.logic.mode == BMODE_MANUAL && r.out.forward_speed_mps < 0.0f);
 }
 
+/* Web keeps publishing Stop while nobody is on the page; that must not undo a
+ * voice stop or a fall while someone drives with the controller. */
+static void test_latches_hold_against_controller(void)
+{
+    rig_t r;
+    rig_init(&r); /* page on Stop the whole time */
+    r.in.controller.left_y = 1.0f;
+    run_s(&r, 0.5f);
+    CHECK(r.logic.mode == BMODE_MANUAL);
+
+    say(&r, VOICE_CMD_STOP, 0.9f);
+    run_s(&r, 2.0f);
+    CHECK(stopped_balancing(&r)); /* stick still held, but stopped */
+
+    r.in.controller.buttons = CTRL_BTN_START; /* re-arm */
+    run_s(&r, 0.1f);
+    r.in.controller.buttons = 0;
+    run_s(&r, 0.2f);
+    CHECK(r.logic.mode == BMODE_MANUAL && r.out.forward_speed_mps > 0.0f);
+
+    r.in.balance.fallen = true; /* falls over while driving */
+    run_s(&r, 0.3f);
+    r.in.balance.fallen = false; /* stood back up, stick still held */
+    run_s(&r, 2.0f);
+    CHECK(stopped_balancing(&r));
+    CHECK(strcmp(r.logic.reason, "fallen") == 0);
+
+    say(&r, VOICE_CMD_FOLLOW, 0.9f); /* "follow me" also clears it */
+    run_s(&r, 0.2f);
+    CHECK(r.logic.mode == BMODE_MANUAL);
+}
+
 static void test_web_manual_needs_controller(void)
 {
     rig_t r;
@@ -388,6 +420,7 @@ int main(void)
     test_stale_vision_counts_as_lost();
     test_voice();
     test_controller_override();
+    test_latches_hold_against_controller();
     test_web_manual_needs_controller();
     test_kill_button();
     test_fall_latches_stop();

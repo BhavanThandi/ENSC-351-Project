@@ -13,19 +13,22 @@
  *   SEARCH - webpage mode Follow but the target was lost: turn slowly toward the side
  *            it was last seen for SEARCH_TIME_S, then wait in place. Follows again as
  *            soon as it is seen.
- *   MANUAL - game controller: webpage mode Manual, or any stick moved while following
- *            (the controller always overrides following).
+ *   MANUAL - game controller: webpage mode Manual, or the left stick moved in any
+ *            webpage mode, including Stop and no webpage at all (the controller always
+ *            overrides). After an override, the previous mode returns MANUAL_HOLD_S
+ *            after the stick is let go, or at once if the controller disconnects.
  *   KILLED - motors off (enable = false). Controller button EAST (B on Xbox, Circle on
  *            PlayStation); a balancing robot will fall. START re-arms.
  *
  * Stop rules (all go to STOP, i.e. balance in place):
- *   - webpage mode Stop, or the webpage gone silent for WEB_STALE_S
- *   - voice "stop" (any confidence) or "stay" (confident): latched
+ *   - webpage mode Stop, or the webpage gone silent for WEB_STALE_S (the controller
+ *     override above still works in both cases)
+ *   - voice "stop" (any confidence) or "stay" (confident): latched, beats the controller
  *   - Balance reports fallen: latched, so a robot that is stood back up balances in
  *     place instead of driving off
  *   - Balance gone silent for BALANCE_STALE_S
  *   - webpage mode Manual with no controller (disconnected or silent)
- * A latched stop clears when the webpage is set to Stop (press Stop, then Follow
+ * A latched stop clears when the webpage switches to Stop (press Stop, then Follow
  * again), on a confident voice "follow me", or on controller START.
  */
 #ifndef BEHAVIOUR_BEHAVIOUR_LOGIC_H
@@ -70,6 +73,7 @@ typedef struct {
     const char *reason;          /* why we're in this mode (for the log), never NULL */
     bool stop_latched;           /* voice stop/stay or a fall; see the rules above */
     const char *latch_reason;    /* what latched it */
+    web_mode_t prev_web_mode;    /* last mode the webpage sent, to see it change to Stop */
     bool killed;
     float camera_pitch_deg;
     float turn_dps;              /* last turn command, for rate limiting */

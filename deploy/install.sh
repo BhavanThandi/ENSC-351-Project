@@ -5,7 +5,7 @@
 # produced plus deploy/:
 #
 #   sudo sh deploy/install.sh            install files, enable and (re)start the service
-#   sudo sh deploy/install.sh --no-start install files only
+#   sudo sh deploy/install.sh --no-start install files only (a running robot is stopped)
 #
 # Files go to /opt/robot. robot.env and web_token there are never overwritten.
 set -eu

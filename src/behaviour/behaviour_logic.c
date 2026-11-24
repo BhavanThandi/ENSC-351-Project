@@ -65,7 +65,8 @@ const char *behaviour_mode_name(behaviour_mode_t mode)
     return "?";
 }
 
-/* Latches: kill button, START, voice commands, falls, webpage Stop. */
+/* Latches: kill button, START, voice commands, falls, webpage Stop. Clearing
+ * happens first, so a stop heard in the same tick wins. */
 static void update_latches(behaviour_logic_t *b, const behaviour_inputs_t *in, bool ctrl_ok,
                            bool web_ok, bool balance_ok)
 {
@@ -79,6 +80,17 @@ static void update_latches(behaviour_logic_t *b, const behaviour_inputs_t *in, b
     if (pressed & CTRL_BTN_START) {
         b->killed = false;
         b->stop_latched = false;
+    }
+
+    /* The webpage switching to Stop clears a latched stop (press Stop, then Follow
+     * resumes). Only the change counts: Web keeps publishing Stop while nobody is
+     * connected, and that must not undo a voice stop while someone drives with the
+     * controller. */
+    if (web_ok) {
+        if (in->web.mode == WEB_MODE_STOP && b->prev_web_mode != WEB_MODE_STOP) {
+            b->stop_latched = false;
+        }
+        b->prev_web_mode = in->web.mode;
     }
 
     if (in->voice_new && (in->voice.timestamp_ns == 0 ||
@@ -95,10 +107,6 @@ static void update_latches(behaviour_logic_t *b, const behaviour_inputs_t *in, b
         }
     }
 
-    /* Pressing Stop on the webpage clears a latched stop (then Follow resumes). */
-    if (web_ok && in->web.mode == WEB_MODE_STOP) {
-        b->stop_latched = false;
-    }
     /* A fall latches a stop, so a robot that is stood back up only balances in place. */
     if (balance_ok && in->balance.fallen) {
         b->stop_latched = true;

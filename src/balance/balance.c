@@ -69,14 +69,29 @@ static bool calibrate(periodic_timer_t *timer, float *gyro_bias, float *accel_ti
     for (int attempt = 1; attempt <= CALIB_ATTEMPTS; attempt++) {
         printf("[balance] calibrating gyro: hold the robot still...\n");
         gyro_calib_start(&cal);
+        uint32_t fails = 0;
         while (gyro_calib_count(&cal) < GYRO_CALIB_SAMPLES) {
             if (!module_thread_should_run(&s_thread)) {
                 return false;
             }
             if (bhw_read_imu(&imu) == 0) {
+                fails = 0;
                 gyro_calib_add(&cal, balance_imu_raw_rate(&imu));
                 balance_imu_tilt(&imu, 0.0f, &rate, accel_tilt);
                 publish_status(*accel_tilt, 0.0f, 0.0f, false); /* keep Behaviour informed */
+            } else {
+                /* Keep publishing so Behaviour and the watchdog know Balance is alive. */
+                publish_status(0.0f, 0.0f, 0.0f, false);
+                if (++fails % (2 * BALANCE_RATE_HZ) == 0) {
+                    printf("[balance] IMU reads failing; check the wiring (balance_hwcheck imu)\n");
+                }
+                if (s_drive_only && fails >= BALANCE_RATE_HZ) {
+                    printf("[balance] no IMU readings: driving without tilt\n");
+                    s_have_imu = false;
+                    *gyro_bias = 0.0f;
+                    *accel_tilt = 0.0f;
+                    return true;
+                }
             }
             periodic_timer_wait(timer);
         }
@@ -138,10 +153,14 @@ static void *balance_loop(void *arg)
             imu_fail_streak = 0;
         }
         if (!imu_ok && !s_drive_only) {
-            if (imu_fail_streak >= IMU_MAX_ERRORS) {
+            bool blind = imu_fail_streak >= IMU_MAX_ERRORS;
+            if (blind) {
                 bhw_motors_off(); /* flying blind: stop */
                 out.motors_on = false;
             }
+            /* Still publish (as fallen once the motors are off), so Behaviour stops
+             * and the watchdog knows this thread is alive. */
+            publish_status(out.tilt_deg, 0.0f, 0.0f, out.fallen || blind);
             periodic_timer_wait(&timer);
             continue;
         }
@@ -249,6 +268,13 @@ void balance_stop(void)
         printf("[balance] %llu ticks, %llu overruns, %llu IMU errors, longest tick %.2f ms\n",
                (unsigned long long)s_stats.ticks, (unsigned long long)s_stats.overruns,
                (unsigned long long)s_stats.imu_errors, (double)s_stats.max_work_ns / 1e6);
+    }
+}
+
+void balance_emergency_stop(void)
+{
+    if (s_hw_ready) {
+        bhw_motors_off();
     }
 }
 

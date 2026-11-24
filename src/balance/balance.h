@@ -38,6 +38,10 @@ int balance_start(void);
 /* Stop the thread and turn the motors off. */
 void balance_stop(void);
 
+/* Motors off now, from any thread, without stopping the balance thread. For
+ * main.c's watchdog when the balance thread has hung. */
+void balance_emergency_stop(void);
+
 /* Release hardware. Safe to call even if init failed. */
 void balance_cleanup(void);
 
