@@ -2,8 +2,9 @@
  * test_vision_video.c - the video source that JPEG-encodes Vision's frames, with a fake
  * get_frame: nothing happens until there is a frame, each new frame number is encoded once and
  * comes out tagged with that number, unchanged numbers are skipped, the source polls at about
- * VISION_VIDEO_RATE_HZ, goes "not live" 1.5 s after the frames stop, and stops and restarts
- * cleanly (run under ASan to check for leaks).
+ * VISION_VIDEO_RATE_HZ, goes "not live" 1.5 s after the frames stop, encodes nothing while no
+ * browser watches (but still reports live) and starts again within a poll when one does, and
+ * stops and restarts cleanly (run under ASan to check for leaks).
  */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -61,6 +62,8 @@ int main(void)
     vision_video_stop(); /* never started: harmless */
     CHECK(!vision_video_is_live());
     CHECK(vision_video_get_latest(g_jpeg, sizeof(g_jpeg), &seq, &frame) == 0);
+
+    vision_video_set_watched(true); /* a browser is connected (see the unwatched part below) */
 
     /* no frame from Vision yet: polled, but nothing encoded and not live */
     atomic_store(&g_frame, 0);
@@ -124,6 +127,35 @@ int main(void)
     check_is_jpeg(n);
     CHECK(frame == 12 && vision_video_is_live());
 
+    /* nobody watching: new frame numbers still count as live, but nothing is encoded */
+    vision_video_set_watched(false);
+    unsigned encodes = vision_video_encode_count();
+    for (uint32_t f = 20; f <= 24; f++) {
+        atomic_store(&g_frame, f);
+        time_sleep_ms(150);
+    }
+    CHECK(vision_video_encode_count() == encodes);
+    CHECK(vision_video_get_latest(g_jpeg, sizeof(g_jpeg), &seq, &frame) == 0);
+    CHECK(vision_video_is_live());
+    time_sleep_ms(1700); /* frames stop: not live, watched or not */
+    CHECK(!vision_video_is_live());
+    atomic_store(&g_frame, 25);
+    for (int waited = 0; waited < 1000 && !vision_video_is_live(); waited += 10) {
+        time_sleep_ms(10);
+    }
+    CHECK(vision_video_is_live());
+    CHECK(vision_video_encode_count() == encodes);
+
+    /* a browser connects: the current frame is encoded on the next poll */
+    uint64_t t0 = time_now_ns();
+    vision_video_set_watched(true);
+    n = wait_for_jpeg(&seq, &frame, 1000);
+    check_is_jpeg(n);
+    CHECK(frame == 25 && vision_video_encode_count() == encodes + 1);
+    printf("vision_video: first picture %.0f ms after a browser connected\n",
+           (double)(time_now_ns() - t0) / 1e6);
+    CHECK(time_now_ns() - t0 < 400000000ull); /* one poll is 67 ms; generous for ASan */
+
     /* stopping: not live, nothing to fetch, no leaks */
     vision_video_stop();
     CHECK(!vision_video_is_live());
@@ -136,7 +168,7 @@ int main(void)
     CHECK(vision_video_start(fake_get_frame) == 0); /* starting twice restarts it */
     n = wait_for_jpeg(&seq, &frame, 1000);
     check_is_jpeg(n);
-    CHECK(frame == 12 && vision_video_encode_count() == 1);
+    CHECK(frame == 25 && vision_video_encode_count() == 1);
     vision_video_stop();
 
     printf("test_vision_video: all passed\n");

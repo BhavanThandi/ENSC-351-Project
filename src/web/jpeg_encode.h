@@ -2,7 +2,7 @@
  * jpeg_encode.h - turns an RGB picture into a JPEG in memory.
  *
  * Uses the JPEG writer from stb_image_write (third_party/stb), so nothing has to be installed
- * on the board. Baseline JPEG with 4:2:0 colour below quality 90; any browser can show it.
+ * on the board. Baseline JPEG, with 4:2:0 colour at quality 90 and below; any browser can show it.
  */
 #ifndef WEB_JPEG_ENCODE_H
 #define WEB_JPEG_ENCODE_H

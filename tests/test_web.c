@@ -391,8 +391,8 @@ static void test_video_source(void)
     CHECK(web_video_uses_vision());
     CHECK(unsetenv("WEB_VIDEO_SOURCE") == 0);
 
-    /* run it (no network): Vision's boxes are at frame 80, but the picture is frame 77, and the
-     * picture must carry 77, the frame it really is, not the newest boxes' number */
+    /* run it (no network) with no browser connected: the camera counts as live, but nothing is
+     * encoded or queued */
     CHECK(web_init_headless(&io) == 0);
     vision_to_web_t boxes = { .frame = 80, .target_id = PERSON_ID_NONE };
     mailbox_publish(&vision, &boxes);
@@ -402,11 +402,24 @@ static void test_video_source(void)
     for (int waited = 0; waited < 2000 && !web_video_live(); waited += 10) {
         time_sleep_ms(10);
     }
-    CHECK(web_video_live()); /* the status's "video" follows the Vision source */
-    time_sleep_ms(200);      /* a few web loop ticks to queue the picture */
+    CHECK(web_video_live()); /* the status's "video" follows the Vision source, watched or not */
+    time_sleep_ms(200);
+    web_stop();
+    CHECK(web_video_header_frame() == 0);
+    CHECK(!web_video_live()); /* stopped */
+
+    /* with a browser connected: Vision's boxes are at frame 80, but the picture is frame 77, and
+     * the picture must carry 77, the frame it really is, not the newest boxes' number */
+    web_conn_t viewer;
+    make_viewer(&viewer); /* while the web thread is stopped: the client count is the web thread's */
+    CHECK(web_start() == 0);
+    for (int waited = 0; waited < 2000 && !web_video_live(); waited += 10) {
+        time_sleep_ms(10);
+    }
+    time_sleep_ms(200); /* a few web loop ticks to queue the picture */
     web_stop();
     CHECK(web_video_header_frame() == 77);
-    CHECK(!web_video_live()); /* stopped */
+    web_client_closed(&viewer);
 
     web_cleanup();
     mailbox_destroy(&vision);

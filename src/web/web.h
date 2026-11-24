@@ -8,7 +8,8 @@
  * Where the picture comes from:
  *  - get_frame set (what `robot` does): Web asks Vision for its newest frame ~15 times a second
  *    and JPEG-encodes it itself on its own thread (vision_video.c). Each picture is tagged with
- *    Vision's real frame number, so the boxes and clicks line up with it exactly.
+ *    Vision's real frame number, so the boxes and clicks line up with it. Nothing is encoded
+ *    while no browser is connected.
  *  - get_frame NULL, or the environment variable WEB_VIDEO_SOURCE=tcp: Web reads an MJPEG stream
  *    from a GStreamer pipeline instead (video_stream.c, see the README). Only useful when nothing
  *    else has the camera open, e.g. with the GStreamer test pattern.

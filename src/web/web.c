@@ -75,7 +75,9 @@ static uint64_t s_vision_time_ns = 0; /* when boxes last arrived; 0 = never */
  * touched only by the web thread (the same one that runs lws_service).
  */
 #define TEXT_MSG_MAX 1536
-#define VIDEO_MAX_JPEG MJPEG_MAX_FRAME_BYTES /* the parser never delivers anything larger */
+/* Neither video source delivers anything larger: the parser drops bigger GStreamer frames and the
+ * Vision encoder refuses to write past this many bytes. */
+#define VIDEO_MAX_JPEG MJPEG_MAX_FRAME_BYTES
 #define VIDEO_HEADER_BYTES 4 /* big-endian Vision frame number in front of the JPEG */
 
 typedef struct {
@@ -304,6 +306,7 @@ void web_handle_message(web_conn_t *conn, const char *data, size_t len)
 void web_client_opened(void)
 {
     s_client_count++;
+    vision_video_set_watched(true); /* encode Vision's frames only while someone watches */
     printf("[web] WebSocket client connected (%d open)\n", s_client_count);
 }
 
@@ -311,6 +314,10 @@ void web_client_closed(web_conn_t *conn)
 {
     if (s_client_count > 0) {
         s_client_count--;
+    }
+    if (s_client_count == 0) {
+        vision_video_set_watched(false);
+        s_video_len = 0; /* the picture queued now will be old when the next browser comes */
     }
     printf("[web] WebSocket client disconnected (%d open)\n", s_client_count);
 
@@ -383,7 +390,7 @@ static int web_send_pending(struct lws *wsi, web_session_t *session)
 
     bool want_status = s_status_msg.seq != session->sent_status;
     bool want_boxes = s_boxes_msg.seq != session->sent_boxes;
-    bool want_video = s_video_seq != session->sent_video && s_video_buf != NULL;
+    bool want_video = s_video_seq != session->sent_video && s_video_buf != NULL && s_video_len > 0;
 
     if (want_status) {
         session->sent_status = s_status_msg.seq;
@@ -409,7 +416,7 @@ static int web_send_pending(struct lws *wsi, web_session_t *session)
 
     /* anything else waiting for this browser? */
     if (s_status_msg.seq != session->sent_status || s_boxes_msg.seq != session->sent_boxes ||
-        s_video_seq != session->sent_video) {
+        (s_video_seq != session->sent_video && s_video_len > 0)) {
         lws_callback_on_writable(wsi);
     }
     return 0;
@@ -634,6 +641,8 @@ static void *web_loop(void *arg)
          * message per browser, so boxes, video and status get out over a few passes. */
         if (web_context != NULL) {
             lws_service(web_context, 0);
+        } else {
+            time_sleep_ms(WEB_WAKE_US / 1000); /* headless (tests): nothing to wait on, so don't spin */
         }
 
         uint64_t now_ns = time_now_ns();
@@ -685,6 +694,7 @@ int web_init_headless(const web_io_t *io)
     s_settings.set_distance_m = WEB_DEFAULT_DISTANCE_M;
     s_settings.person_height_m = WEB_DEFAULT_PERSON_HEIGHT_M;
     s_client_count = 0;
+    vision_video_set_watched(false);
     s_controller_count = 0;
     s_auth_failures_in_a_row = 0;
     s_auth_locked_until_ns = 0;

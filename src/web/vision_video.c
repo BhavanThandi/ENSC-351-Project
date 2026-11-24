@@ -4,6 +4,7 @@
 #include "web/vision_video.h"
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,13 +22,14 @@ static module_thread_t s_thread;
 static web_get_frame_fn s_get_frame;
 static uint8_t *s_rgb = NULL;  /* Vision's picture; only the thread touches it */
 static uint8_t *s_back = NULL; /* JPEG being encoded; only the thread touches it */
+static atomic_bool s_watched; /* a browser is connected (set by web.c); encode only then */
 
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t *s_front = NULL; /* newest finished JPEG; this and everything below is guarded by s_lock */
 static size_t s_front_len = 0;
 static uint32_t s_seq = 0;   /* bumped for every new JPEG, never 0 once there is one */
 static uint32_t s_frame = 0; /* Vision frame number of s_front */
-static uint64_t s_time_ns = 0;
+static uint64_t s_time_ns = 0; /* when a new frame number was last seen (encoded or not) */
 static unsigned s_encodes = 0;
 static uint64_t s_encode_ns_total = 0;
 
@@ -36,14 +38,24 @@ static void *video_loop(void *arg)
     (void)arg;
     periodic_timer_t timer;
     periodic_timer_init(&timer, VISION_VIDEO_RATE_HZ);
-    uint32_t last_frame = 0;
+    uint32_t last_seen = 0;    /* newest frame number Vision gave us */
+    uint32_t last_encoded = 0; /* frame number of the newest JPEG */
     bool warned = false;
 
     while (module_thread_should_run(&s_thread)) {
         uint32_t frame = s_get_frame(s_rgb);
 
-        if (frame != 0 && frame != last_frame) {
-            last_frame = frame;
+        if (frame != 0 && frame != last_seen) {
+            last_seen = frame; /* the camera is delivering, watched or not */
+            pthread_mutex_lock(&s_lock);
+            s_time_ns = time_now_ns();
+            pthread_mutex_unlock(&s_lock);
+        }
+
+        /* Encode only for an audience; s_rgb still holds frame last_seen, so a browser that
+         * connects gets a picture on the next poll. */
+        if (frame != 0 && frame != last_encoded && atomic_load(&s_watched)) {
+            last_encoded = frame;
             uint64_t t0 = time_now_ns();
             size_t n = jpeg_encode_rgb(s_rgb, WEB_VIDEO_W, WEB_VIDEO_H, JPEG_ENCODE_QUALITY, s_back,
                                        MAX_JPEG);
@@ -57,7 +69,6 @@ static void *video_loop(void *arg)
                 s_front_len = n;
                 s_seq = (s_seq + 1 == 0) ? 1 : s_seq + 1;
                 s_frame = frame;
-                s_time_ns = time_now_ns();
                 s_encodes++;
                 s_encode_ns_total += took;
                 unsigned encodes = s_encodes;
@@ -167,4 +178,9 @@ unsigned vision_video_avg_encode_us(void)
     unsigned us = s_encodes > 0 ? (unsigned)(s_encode_ns_total / s_encodes / 1000u) : 0;
     pthread_mutex_unlock(&s_lock);
     return us;
+}
+
+void vision_video_set_watched(bool watched)
+{
+    atomic_store(&s_watched, watched);
 }
