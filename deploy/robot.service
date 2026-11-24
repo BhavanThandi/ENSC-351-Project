@@ -1,0 +1,40 @@
+# systemd service: starts the robot at boot and restarts it if it crashes or hangs.
+# Installed by deploy/install.sh to /etc/systemd/system/robot.service.
+#
+#   sudo systemctl status robot       is it running?
+#   sudo journalctl -u robot -f       live log
+#   sudo systemctl restart robot      after copying a new build
+#   sudo systemctl disable --now robot   stop it starting at boot (for development)
+
+[Unit]
+Description=ENSC 351 self-balancing person-following robot
+After=network-online.target bluetooth.target sound.target
+Wants=network-online.target
+
+[Service]
+# robot sends READY=1 when every module has started, then WATCHDOG=1 twice a
+# second while Balance and Behaviour are still publishing (a silent Vision or Web
+# is only logged: the robot keeps balancing and the controller still works).
+Type=notify
+NotifyAccess=main
+WatchdogSec=3
+Restart=always
+RestartSec=2
+WorkingDirectory=/opt/robot
+EnvironmentFile=-/opt/robot/robot.env
+# Sysfs PWM keeps its last duty when a process dies, so zero the motor outputs
+# before every start and after every stop, crash or watchdog kill.
+ExecStartPre=-/opt/robot/balance_hwcheck off
+ExecStopPost=-/opt/robot/balance_hwcheck off
+# The camera device disappears after every boot; '-' means a failure here
+# doesn't stop the robot (it runs without vision instead).
+ExecStartPre=-/bin/sh -c 'command -v beagle-camera-setup >/dev/null && beagle-camera-setup'
+ExecStart=/opt/robot/robot
+TimeoutStartSec=60
+TimeoutStopSec=5
+# Balance runs a SCHED_FIFO thread and locks its memory.
+LimitRTPRIO=99
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target

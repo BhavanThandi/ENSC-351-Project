@@ -206,9 +206,85 @@ static void test_disable_falls(void)
     CHECK(!h.out.motors_on);
 }
 
+/* Drive-only mode: the simulated robot on stabilizer wheels that stop it at +-8 deg. */
+static void harness_init_drive_only(harness_t *h)
+{
+    harness_init(h, 8.0);
+    h->sim.p.stabilizer_deg = 8.0;
+    balance_control_set_drive_only(&h->ctrl, true);
+}
+
+static void test_drive_only(float speed)
+{
+    harness_t h;
+    harness_init_drive_only(&h);
+    h.cmd.enable = true;
+    run(&h, 1.0, 0.0);
+    h.cmd.forward_speed_mps = speed;
+    stats_t st = run(&h, 4.0, 2.0);
+    printf("drive-only %+.1f m/s: mean speed %+.3f, max tilt %.2f, fell=%d\n", speed, st.mean_speed,
+           st.max_abs_tilt, st.fell);
+    CHECK(!st.fell);
+    CHECK(fabs(st.mean_speed - speed) < 0.05);
+    CHECK(st.max_abs_tilt <= 8.01); /* resting on a stabilizer, not balancing */
+
+    h.cmd.forward_speed_mps = 0.0f;
+    st = run(&h, 3.0, 1.0);
+    printf("  stop: mean speed %+.3f, motors %+.2f/%+.2f\n", st.mean_speed, h.out.left_motor,
+           h.out.right_motor);
+    CHECK(fabs(st.mean_speed) < 0.02);
+    CHECK(h.out.left_motor == 0.0f && h.out.right_motor == 0.0f); /* not humming at standstill */
+}
+
+static void test_drive_only_turn(void)
+{
+    harness_t h;
+    harness_init_drive_only(&h);
+    h.cmd.enable = true;
+    h.cmd.turn_rate_dps = 45.0f;
+    stats_t st = run(&h, 4.0, 2.0);
+    printf("drive-only turn left 45 deg/s: mean yaw rate %+.1f, mean speed %+.3f\n", st.mean_yaw_rate,
+           st.mean_speed);
+    CHECK(fabs(st.mean_yaw_rate - 45.0) < 5.0);
+    CHECK(fabs(st.mean_speed) < 0.02);
+}
+
+static void test_drive_only_disable_and_tip(void)
+{
+    harness_t h;
+    harness_init_drive_only(&h);
+    h.cmd.enable = true;
+    h.cmd.forward_speed_mps = 0.3f;
+    run(&h, 3.0, 0.0);
+    h.cmd.enable = false;
+    stats_t st = run(&h, 3.0, 0.5);
+    printf("drive-only disable: mean speed %+.3f, state=%s\n", st.mean_speed,
+           balance_state_name(h.out.state));
+    CHECK(!h.out.motors_on);
+    CHECK(h.out.state == BALANCE_DISABLED);
+    CHECK(fabs(st.mean_speed) < 0.05);
+
+    /* knocked over off its stabilizers: motors off even while enabled */
+    balance_inputs_t in;
+    memset(&in, 0, sizeof(in));
+    in.dt = DT;
+    in.cmd.enable = true;
+    in.accel_tilt_deg = 70.0f;
+    balance_controller_t c;
+    balance_control_init(&c, 70.0f, NULL);
+    balance_control_set_drive_only(&c, true);
+    balance_outputs_t out;
+    balance_control_step(&c, &in, &out);
+    CHECK(out.fallen && !out.motors_on);
+}
+
 int main(int argc, char **argv)
 {
     s_trace = argc > 1 && strcmp(argv[1], "trace") == 0;
+    test_drive_only(0.3f);
+    test_drive_only(-0.3f);
+    test_drive_only_turn();
+    test_drive_only_disable_and_tip();
     test_balance_in_place();
     test_drive(0.3f);
     test_drive(-0.3f);

@@ -8,6 +8,10 @@
  *
  * All control logic is in balance_control.c; all hardware access goes through
  * hw/balance_hw.h, so the same loop runs on the board and in simulation.
+ *
+ * Drive-only mode (ROBOT_DRIVE_ONLY=1 in the environment): no balancing, for a
+ * robot on stabilizer wheels. Only the motors and encoders are required then; a
+ * missing IMU or servo is reported and the robot drives anyway (tilt reads 0).
  */
 #include "balance/balance.h"
 
@@ -30,6 +34,8 @@ static balance_io_t s_io;
 static module_thread_t s_thread;
 static bool s_hw_ready = false;
 static balance_gains_t s_gains; /* set before the thread starts; read once by balance_loop */
+static bool s_drive_only = false; /* set in balance_init, before the thread starts */
+static bool s_have_imu = true;    /* false only in drive-only mode without an IMU */
 
 /* Loop statistics, printed when the module stops. */
 static struct {
@@ -63,14 +69,29 @@ static bool calibrate(periodic_timer_t *timer, float *gyro_bias, float *accel_ti
     for (int attempt = 1; attempt <= CALIB_ATTEMPTS; attempt++) {
         printf("[balance] calibrating gyro: hold the robot still...\n");
         gyro_calib_start(&cal);
+        uint32_t fails = 0;
         while (gyro_calib_count(&cal) < GYRO_CALIB_SAMPLES) {
             if (!module_thread_should_run(&s_thread)) {
                 return false;
             }
             if (bhw_read_imu(&imu) == 0) {
+                fails = 0;
                 gyro_calib_add(&cal, balance_imu_raw_rate(&imu));
                 balance_imu_tilt(&imu, 0.0f, &rate, accel_tilt);
                 publish_status(*accel_tilt, 0.0f, 0.0f, false); /* keep Behaviour informed */
+            } else {
+                /* Keep publishing so Behaviour and the watchdog know Balance is alive. */
+                publish_status(0.0f, 0.0f, 0.0f, false);
+                if (++fails % (2 * BALANCE_RATE_HZ) == 0) {
+                    printf("[balance] IMU reads failing; check the wiring (balance_hwcheck imu)\n");
+                }
+                if (s_drive_only && fails >= BALANCE_RATE_HZ) {
+                    printf("[balance] no IMU readings: driving without tilt\n");
+                    s_have_imu = false;
+                    *gyro_bias = 0.0f;
+                    *accel_tilt = 0.0f;
+                    return true;
+                }
             }
             periodic_timer_wait(timer);
         }
@@ -96,12 +117,16 @@ static void *balance_loop(void *arg)
     bhw_motors_off();
 
     float gyro_bias = 0.0f, accel_tilt = 0.0f;
-    if (!calibrate(&timer, &gyro_bias, &accel_tilt)) {
+    if (s_have_imu && !calibrate(&timer, &gyro_bias, &accel_tilt)) {
         return NULL;
     }
 
     balance_controller_t ctrl;
     balance_control_init(&ctrl, accel_tilt, &s_gains);
+    if (s_drive_only) {
+        balance_control_set_drive_only(&ctrl, true);
+        printf("[balance] DRIVE-ONLY mode: not balancing, the robot must be on its stabilizers\n");
+    }
     wheel_speed_t left_speed, right_speed;
     wheel_speed_init(&left_speed, ENCODER_COUNTS_PER_REV, WHEEL_DIAMETER_M, dt);
     wheel_speed_init(&right_speed, ENCODER_COUNTS_PER_REV, WHEEL_DIAMETER_M, dt);
@@ -120,23 +145,34 @@ static void *balance_loop(void *arg)
         have_cmd = have_cmd || cmd_seq != 0;
 
         imu_sample_t imu;
-        if (bhw_read_imu(&imu) != 0) {
+        bool imu_ok = s_have_imu && bhw_read_imu(&imu) == 0;
+        if (s_have_imu && !imu_ok) {
             s_stats.imu_errors++;
-            if (++imu_fail_streak >= IMU_MAX_ERRORS) {
+            ++imu_fail_streak;
+        } else {
+            imu_fail_streak = 0;
+        }
+        if (!imu_ok && !s_drive_only) {
+            bool blind = imu_fail_streak >= IMU_MAX_ERRORS;
+            if (blind) {
                 bhw_motors_off(); /* flying blind: stop */
                 out.motors_on = false;
             }
+            /* Still publish (as fallen once the motors are off), so Behaviour stops
+             * and the watchdog knows this thread is alive. */
+            publish_status(out.tilt_deg, 0.0f, 0.0f, out.fallen || blind);
             periodic_timer_wait(&timer);
             continue;
         }
-        imu_fail_streak = 0;
 
         int32_t left_count, right_count;
         bhw_read_encoders(&left_count, &right_count);
 
         balance_inputs_t in = { 0 };
         in.dt = dt;
-        balance_imu_tilt(&imu, gyro_bias, &in.tilt_rate_dps, &in.accel_tilt_deg);
+        if (imu_ok) {
+            balance_imu_tilt(&imu, gyro_bias, &in.tilt_rate_dps, &in.accel_tilt_deg);
+        } /* else drive-only without a working IMU: tilt stays 0 */
         in.left_wheel_mps = wheel_speed_update(&left_speed, left_count);
         in.right_wheel_mps = wheel_speed_update(&right_speed, right_count);
         in.cmd = cmd;
@@ -179,8 +215,25 @@ int balance_init(const balance_io_t *io)
     }
     s_io = *io;
     s_gains = balance_default_gains();
+    s_drive_only = balance_drive_only_requested();
+    s_have_imu = true;
 
-    if (bhw_init() != 0) {
+    if (s_drive_only) {
+        /* only the motors and encoders are essential for driving */
+        unsigned failed = bhw_open_parts(BHW_ALL);
+        if (failed & (BHW_MOTORS | BHW_ENCODERS)) {
+            fprintf(stderr, "[balance] drive-only mode needs the motors and encoders\n");
+            bhw_cleanup();
+            return -1;
+        }
+        if (failed & BHW_IMU) {
+            s_have_imu = false;
+            fprintf(stderr, "[balance] no IMU: driving without tilt readings\n");
+        }
+        if (failed & BHW_SERVO) {
+            fprintf(stderr, "[balance] no camera servo: driving without it\n");
+        }
+    } else if (bhw_init() != 0) {
         return -1;
     }
     s_hw_ready = true;
@@ -215,6 +268,13 @@ void balance_stop(void)
         printf("[balance] %llu ticks, %llu overruns, %llu IMU errors, longest tick %.2f ms\n",
                (unsigned long long)s_stats.ticks, (unsigned long long)s_stats.overruns,
                (unsigned long long)s_stats.imu_errors, (double)s_stats.max_work_ns / 1e6);
+    }
+}
+
+void balance_emergency_stop(void)
+{
+    if (s_hw_ready) {
+        bhw_motors_off();
     }
 }
 

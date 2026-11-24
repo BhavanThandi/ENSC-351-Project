@@ -23,7 +23,9 @@ typedef struct {
     mailbox_t *status_out; /* publishes balance_to_behaviour_t */
 } balance_io_t;
 
-/* Store the mailboxes and set up hardware. Returns 0 on success, -1 on failure. */
+/* Store the mailboxes and set up hardware. Returns 0 on success, -1 on failure.
+ * With ROBOT_DRIVE_ONLY=1 in the environment, Balance runs in drive-only mode
+ * (no balancing; the robot must be on stabilizer wheels). */
 int balance_init(const balance_io_t *io);
 
 /* Use these gains instead of the balance_config.h defaults (for tuning; see
@@ -35,6 +37,10 @@ int balance_start(void);
 
 /* Stop the thread and turn the motors off. */
 void balance_stop(void);
+
+/* Motors off now, from any thread, without stopping the balance thread. For
+ * main.c's watchdog when the balance thread has hung. */
+void balance_emergency_stop(void);
 
 /* Release hardware. Safe to call even if init failed. */
 void balance_cleanup(void);
