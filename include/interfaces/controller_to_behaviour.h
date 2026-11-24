@@ -2,9 +2,12 @@
  * controller_to_behaviour.h - Bluetooth game controller -> Behaviour
  *
  * Manual driving input. The controller always overrides following.
- * State interface: published every time the controller reports input.
- * Behaviour stops the robot if timestamp_ns gets too old (controller went
- * silent) or connected is false.
+ * State interface: published at a fixed 50 Hz with the latest state, also when
+ * nothing changed (a held stick sends no input events), so it acts as a
+ * heartbeat. With no controller connected it is still published at 50 Hz, with
+ * connected = false and zeroed sticks/buttons.
+ * Behaviour stops the robot if timestamp_ns gets too old (the controller thread
+ * stalled) or connected is false.
  */
 #ifndef INTERFACES_CONTROLLER_TO_BEHAVIOUR_H
 #define INTERFACES_CONTROLLER_TO_BEHAVIOUR_H
@@ -26,7 +29,7 @@
 #define CTRL_BTN_START  (1u << 9) /* Options / Menu */
 
 typedef struct {
-    uint64_t timestamp_ns; /* time_now_ns() of the controller's latest input */
+    uint64_t timestamp_ns; /* time_now_ns() when published (every 20 ms) */
     bool connected;
     /* Sticks, -1..1. y is +1 when pushed up/forward (flip the raw axis if needed). */
     float left_x;  /* -1 left, +1 right */
