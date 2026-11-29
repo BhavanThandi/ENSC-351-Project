@@ -41,7 +41,8 @@ The AprilTag library is in `third_party/apriltag` (BSD 2-Clause, University of M
 ## The tag
 
 - Family **tag36h11**. **Give every person a different tag ID** (0, 1, 2, ...). Vision uses the ID to recognise the target when it comes back into view, so two people with the same ID can be mixed up: whenever the target is not detected (even for one frame) and the other person shows up as a new box, Vision can give them the target's ID, and from then on the robot follows the wrong person.
-- Print `tag36_11_00000.png` (ID 0; `..._00001.png` is ID 1, and so on) from <https://github.com/AprilRobotics/apriltag-imgs> (folder `tag36h11`), enlarged **without smoothing** so the squares stay sharp.
+- Easiest: print [docs/tags/tag36h11_ids_0-5.pdf](../../docs/tags/tag36h11_ids_0-5.pdf) at **100 % / Actual size** (one tag per Letter page, IDs 0-5, already the right size and margin, with a cut line). For other IDs: `build/make_tag_pdf tags.pdf 6 7 8` (it checks each tag with the detector first).
+- Or print `tag36_11_00000.png` (ID 0; `..._00001.png` is ID 1, and so on) from <https://github.com/AprilRobotics/apriltag-imgs> (folder `tag36h11`), enlarged **without smoothing** so the squares stay sharp.
 - The black square must be **12.7 cm (5 in)** wide. `MARKER_TAG_SIZE_M` in `marker.h` is that size; if you print a different size, change it and recalibrate.
 - Stick it flat on stiff card, facing the camera, and wear it on the chest (Re-ID's crop is the torso below it). Leave **at least 1.6 cm of extra white** around the tag's own white border (one more cell of the tag's grid; the synthetic clips have this). A print trimmed right at the tag's border is harder to find, worst at 3 m.
 
@@ -57,7 +58,9 @@ scp build-vision-arm/vision_demo build-vision-arm/marker_check <user>@192.168.7.
 On the board:
 
 ```sh
-sudo beagle-camera-setup   # every boot; creates /dev/video-imx219-cam0
+sudo sh deploy/camera_setup.sh   # every boot; creates /dev/video-imx219-cam0
+# (beagle-camera-setup alone isn't enough on the 7.2 kernel: streaming fails with
+#  "Broken pipe" until the ticsi2rx block's format is set too, which this script does)
 ./vision_demo 30           # runs 30 s and prints the target
 ```
 

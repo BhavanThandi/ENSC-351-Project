@@ -29,20 +29,21 @@
  *   1         3.3V    power             MPU6050 VCC, both encoder VCCs (NOT 5V)
  *   3         GPIO2   I2C1 SDA          MPU6050 SDA
  *   5         GPIO3   I2C1 SCL          MPU6050 SCL
- *  10         GPIO15  EHRPWM0_A         MDD3A M1A  (left motor)
- *   8         GPIO14  EHRPWM0_B         MDD3A M1B  (left motor)
- *  31         GPIO6   EHRPWM1_A         MDD3A M2A  (right motor)
- *  33         GPIO13  EHRPWM1_B         MDD3A M2B  (right motor)
+ *  10         GPIO15  EHRPWM0_A         right DRV8871 IN1
+ *   8         GPIO14  EHRPWM0_B         right DRV8871 IN2
+ *  31         GPIO6   EHRPWM1_A         left DRV8871 IN1
+ *  33         GPIO13  EHRPWM1_B         left DRV8871 IN2
  *  12         GPIO18  ECAP2 APWM        SG90 signal (servo powered from its own 5V)
- *  16         GPIO23  input             left encoder A
- *  18         GPIO24  input             left encoder B
- *  37         GPIO26  input             right encoder A
- *  13         GPIO27  input             right encoder B
+ *  16         GPIO23  input             right encoder A
+ *  18         GPIO24  input             right encoder B
+ *  37         GPIO26  input             left encoder A
+ *  13         GPIO27  input             left encoder B
  *  23         GPIO11  SPI0 SCLK         MCP3208 CLK  (/dev/spidev0.0)
  *  19         GPIO10  SPI0 MOSI         MCP3208 DIN
  *  21         GPIO9   SPI0 MISO         MCP3208 DOUT
  *  24         GPIO8   SPI0 CE0          MCP3208 CS
- *   6, 9, ... GND                       MPU6050, MDD3A, encoder, servo and MCP3208 grounds
+ *   6, 9, ... GND                       MPU6050, both DRV8871, encoder, servo and MCP3208 grounds
+ *                                       (the battery negative must join this ground too)
  *
  * Each motor uses the A and B outputs of one ePWM module, which share a period
  * (both 20 kHz). The servo needs 50 Hz, so it gets its own eCAP output.
@@ -76,7 +77,7 @@
 /* Tilt reading when the robot is truly balanced (IMU not mounted perfectly level). */
 #define IMU_TILT_OFFSET_DEG 0.0f
 
-/* ---- HARDWARE: motors (Cytron MDD3A, two PWM inputs per motor) --------------- */
+/* ---- HARDWARE: motors (one DRV8871 per motor, A = IN1, B = IN2) --------------- */
 
 /* sysfs PWM: /sys/class/pwm/pwmchip<chip>/pwm<channel>. Channel 0 = A, 1 = B.
  * The chip numbers depend on probe order. `ls -l /sys/class/pwm/` shows which
@@ -84,38 +85,48 @@
  * the remaining eCAP chip (a 231x0000 address, npwm = 1).
  * Read from the board 2026-11-16: pwmchip3 = 23000000 (ePWM0), pwmchip4 = 23010000
  * (ePWM1), pwmchip2 = 23120000 (eCAP2). */
-#define MOTOR_PWM_FREQ_HZ 20000 /* MDD3A accepts up to 20 kHz; above hearing range */
-#define MOTOR_LEFT_A_CHIP 3
+#define MOTOR_PWM_FREQ_HZ 20000 /* DRV8871 takes up to 200 kHz; 20 kHz is above hearing */
+/* Swapped 2026-11-28: on the mounted chassis ePWM1 (pins 31/33) drives the robot's
+ * LEFT wheel and ePWM0 (pins 10/8) the RIGHT one. */
+#define MOTOR_LEFT_A_CHIP 4
 #define MOTOR_LEFT_A_CHANNEL 0
-#define MOTOR_LEFT_B_CHIP 3
+#define MOTOR_LEFT_B_CHIP 4
 #define MOTOR_LEFT_B_CHANNEL 1
-#define MOTOR_RIGHT_A_CHIP 4
+#define MOTOR_RIGHT_A_CHIP 3
 #define MOTOR_RIGHT_A_CHANNEL 0
-#define MOTOR_RIGHT_B_CHIP 4
+#define MOTOR_RIGHT_B_CHIP 3
 #define MOTOR_RIGHT_B_CHANNEL 1
 
-/* Flip to -1 if a wheel spins backwards for a positive command. */
+/* Flip to -1 if a wheel spins backwards for a positive command. Bench test 2026-11-28
+ * (before the swap): ePWM0 at +0.2 with sign +1 rolled the right wheel forward (+1257
+ * counts); ePWM1 at +0.2 with sign -1 rolled the left wheel backward (-1132). */
 #define MOTOR_LEFT_SIGN 1.0f
-#define MOTOR_RIGHT_SIGN -1.0f /* mirrored motor: usually the opposite of the left */
+#define MOTOR_RIGHT_SIGN 1.0f
 
 /* Duty below which the motor doesn't turn (gearbox friction). The controller adds
- * this so small commands still move the wheels. TODO(Bhavan): measure on the robot. */
-#define MOTOR_DEADBAND 0.05f
+ * this so small commands still move the wheels. Measured 2026-11-28, wheels in the
+ * air, 3S LiPo, 1 s per step: left starts between 0.04 and 0.06 (still at 0.04),
+ * right already creeps at 0.02. One value for both, so just under the left's start. */
+#define MOTOR_DEADBAND 0.04f
 
 /* ---- HARDWARE: wheel encoders (Hall A/B, GPIO character device) -------------- */
 
-/* Left: GPIO23 (A, pin 16), GPIO24 (B, pin 18). Right: GPIO26 (A, pin 37), GPIO27 (B, pin 13).
+/* Left: GPIO26 (A, pin 37), GPIO27 (B, pin 13). Right: GPIO23 (A, pin 16), GPIO24 (B, pin 18).
+ * (Swapped 2026-11-28: on the mounted chassis the robot's left wheel is wired to GPIO26/27.)
  * From `gpioinfo GPIO23` (etc.; libgpiod v2 has no gpiofind) on the board 2026-11-16.
  * A and B of one wheel must be on the same chip. */
-#define ENCODER_LEFT_CHIP "/dev/gpiochip1"
-#define ENCODER_LEFT_A_LINE 7
-#define ENCODER_LEFT_B_LINE 10
-#define ENCODER_RIGHT_CHIP "/dev/gpiochip2"
-#define ENCODER_RIGHT_A_LINE 36
-#define ENCODER_RIGHT_B_LINE 33
+#define ENCODER_LEFT_CHIP "/dev/gpiochip2"
+#define ENCODER_LEFT_A_LINE 36
+#define ENCODER_LEFT_B_LINE 33
+#define ENCODER_RIGHT_CHIP "/dev/gpiochip1"
+#define ENCODER_RIGHT_A_LINE 7
+#define ENCODER_RIGHT_B_LINE 10
 
-/* Flip to -1 if a wheel counts down when it rolls forward. */
-#define ENCODER_LEFT_SIGN 1.0f
+/* Flip to -1 if a wheel counts down when it rolls forward. Checked 2026-11-28 on the
+ * mounted chassis, after the pin swap above: left 5 turns forward = +7180 and one turn
+ * = +1451; right one turn forward = -1432 with sign +1, so flipped to -1
+ * (docs/ms2/enc_swap_check.txt, enc_right_check.txt). */
+#define ENCODER_LEFT_SIGN -1.0f
 #define ENCODER_RIGHT_SIGN -1.0f
 
 /* ---- HARDWARE: camera tilt servo (SG90) --------------------------------------- */
@@ -135,8 +146,9 @@
 
 /* Encoder counts per wheel revolution with full quadrature decoding (both edges of A and B):
  * 11 pulses per motor turn x 4 edges x ~30:1 gearbox (330 rpm version).
- * TODO(Bhavan): verify: turn a wheel exactly once by hand and read the count. */
-#define ENCODER_COUNTS_PER_REV 1320.0f
+ * Measured 2026-11-28: 5 hand turns = 7180 counts (docs/ms2/enc_left_5turns.txt), so the
+ * gearbox is nearer 1:32.6 than 1:30. Single turns read 1398 and 1403. */
+#define ENCODER_COUNTS_PER_REV 1436.0f
 
 #define MOTOR_MAX_SPEED_MPS 1.12f /* no-load wheel speed at full duty (330 rpm x pi x 65 mm) */
 

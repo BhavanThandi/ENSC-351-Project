@@ -28,7 +28,7 @@ ExecStartPre=-/opt/robot/balance_hwcheck off
 ExecStopPost=-/opt/robot/balance_hwcheck off
 # The camera device disappears after every boot; '-' means a failure here
 # doesn't stop the robot (it runs without vision instead).
-ExecStartPre=-/bin/sh -c 'command -v beagle-camera-setup >/dev/null && beagle-camera-setup'
+ExecStartPre=-/bin/sh /opt/robot/camera_setup.sh
 ExecStart=/opt/robot/robot
 TimeoutStartSec=60
 TimeoutStopSec=5

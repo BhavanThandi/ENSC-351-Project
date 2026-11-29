@@ -172,6 +172,9 @@ add_library(robot_vision_testclip STATIC src/vision/tools/test_clip.c)
 target_link_libraries(robot_vision_testclip PUBLIC robot_vision)
 add_executable(make_test_clip src/vision/tools/make_test_clip.c)
 target_link_libraries(make_test_clip PRIVATE robot_vision_testclip)
+# Printable tag36h11 tags at the size Vision expects (vector PDF).
+add_executable(make_tag_pdf src/vision/tools/make_tag_pdf.c)
+target_link_libraries(make_tag_pdf PRIVATE robot_vision)
 
 add_executable(robot src/app/main.c)
 target_link_libraries(robot PRIVATE
@@ -197,7 +200,8 @@ install(TARGETS robot balance_hwcheck balance_demo voice_demo controller_demo vi
         RUNTIME DESTINATION .)
 install(DIRECTORY src/web/static DESTINATION .)
 install(FILES deploy/robot.service deploy/robot.env DESTINATION deploy)
-install(PROGRAMS deploy/install.sh DESTINATION deploy)
+install(PROGRAMS deploy/install.sh deploy/vision_check.sh deploy/camera_setup.sh DESTINATION deploy)
+install(FILES deploy/camera/k3-am67a-beagley-ai-csi0-imx219.dts DESTINATION deploy/camera)
 
 # ---- Host-only demo and tests -------------------------------------------------
 if(NOT CMAKE_CROSSCOMPILING)

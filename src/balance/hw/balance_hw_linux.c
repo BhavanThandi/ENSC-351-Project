@@ -1,5 +1,5 @@
 /*
- * balance_hw_linux.c - the real robot: MPU6050, MDD3A motor driver, Hall
+ * balance_hw_linux.c - the real robot: MPU6050, two DRV8871 motor drivers, Hall
  * encoders, SG90 camera servo. Pins and buses come from balance_config.h.
  */
 #include <stdbool.h>
@@ -18,17 +18,25 @@ static pwm_t s_servo = { .duty_fd = -1 };
 static bool s_encoders_open = false;
 
 /*
- * MDD3A inputs per motor: A = PWM, B = low -> forward; A = low, B = PWM -> backward;
- * both low -> brake.
+ * One DRV8871 per motor, A = IN1, B = IN2:
+ *   IN1 high, IN2 low -> forward    IN1 low, IN2 high -> backward
+ *   both high -> brake              both low -> coast (and the chip sleeps after 1 ms)
+ * PWM with drive/brake ("slow decay"): hold one input high and PWM the other, so the
+ * off part of each period brakes instead of coasting. With drive/coast at 20 kHz the
+ * motor current dies in every gap and the wheels didn't turn at all even at 40%
+ * (bench test 2026-11-28); with drive/brake the speed follows the duty.
+ * Forward cmd c: IN1 = 100 %, IN2 = (1 - c). cmd 0 = both high = brake.
+ * The high side is set first, so switching direction passes through brake, never
+ * through coast or a short.
  */
 static void drive_motor(pwm_t *a, pwm_t *b, float cmd)
 {
     if (cmd >= 0.0f) {
-        pwm_set_duty(b, 0.0f);
-        pwm_set_duty(a, cmd);
+        pwm_set_duty(a, 1.0f);
+        pwm_set_duty(b, 1.0f - cmd);
     } else {
-        pwm_set_duty(a, 0.0f);
-        pwm_set_duty(b, -cmd);
+        pwm_set_duty(b, 1.0f);
+        pwm_set_duty(a, 1.0f + cmd);
     }
 }
 
@@ -154,7 +162,7 @@ void bhw_set_servo(float deg)
 
 void bhw_motors_off(void)
 {
-    /* both inputs low = brake */
+    /* both inputs low = coast (the DRV8871 then sleeps); also what a crashed run leaves */
     pwm_set_duty(&s_left_a, 0.0f);
     pwm_set_duty(&s_left_b, 0.0f);
     pwm_set_duty(&s_right_a, 0.0f);
