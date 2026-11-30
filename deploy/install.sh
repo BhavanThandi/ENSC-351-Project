@@ -37,6 +37,7 @@ for tool in balance_hwcheck balance_demo controller_demo vision_demo marker_chec
         install -m 755 "$HERE/$tool" "$DEST/$tool"
     fi
 done
+install -m 755 "$HERE/deploy/camera_setup.sh" "$DEST/camera_setup.sh"
 rm -rf "$DEST/static"
 cp -r "$STATIC" "$DEST/static"
 [ -f "$DEST/robot.env" ] || install -m 644 "$HERE/deploy/robot.env" "$DEST/robot.env"

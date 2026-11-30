@@ -35,7 +35,10 @@ non-web code compiling for the board. What is left is the hardware.
 
 ## 2. Camera and Vision (Ishaan)
 
-- [ ] `sudo beagle-camera-setup`, then `./vision_demo 30` with the printed tag at a
+- [ ] Once per board: `sudo bash deploy/vision_check.sh overlay` and reboot (the 7.2 kernel
+      ships no BeagleY-AI camera overlay). Then `sudo bash deploy/vision_check.sh test`
+      walks through this whole step. By hand instead:
+- [ ] `sudo sh deploy/camera_setup.sh`, then `./vision_demo 30` with the printed tag at a
       tape-measured 2.0 m: distance reads about 2.0 m. Move it left: `offset_x` negative.
 - [ ] Re-check `FOCAL_PX` now that distance uses the tag's side length:
       record a still clip at 2.0 m and run `./marker_check clip.raw 2.0 4` (src/vision/README.md).
