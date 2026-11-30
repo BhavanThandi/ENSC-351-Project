@@ -11,8 +11,16 @@ set(CMAKE_C_EXTENSIONS OFF) # -std=c11, not -std=gnu11
 add_compile_options(-Wall -Wextra -Werror)
 add_compile_definitions(_POSIX_C_SOURCE=200809L)
 
+# Default: optimised for the board (cross-compiling, or building on an ARM64 board),
+# Debug on a PC. A Debug build runs Vision's tag detector ~4.7x slower on the board
+# (264 vs 56 ms a frame, 2026-11-29), i.e. ~3 frames a second instead of ~9+.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type (Debug, Release, RelWithDebInfo)" FORCE)
+    if(CMAKE_CROSSCOMPILING OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        set(_default_build_type Release)
+    else()
+        set(_default_build_type Debug)
+    endif()
+    set(CMAKE_BUILD_TYPE ${_default_build_type} CACHE STRING "Build type (Debug, Release, RelWithDebInfo)" FORCE)
 endif()
 
 set(THREADS_PREFER_PTHREAD_FLAG ON)

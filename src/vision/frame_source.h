@@ -17,9 +17,10 @@
 #define FRAME_RATE_HZ 15 /* what the camera delivers at 1080p */
 
 /* Camera focal length in pixels at 1080p. Measured with `marker_check <recording>
- * <distance_m>` (1520: tape-measured at 2.0 m). Re-check with a tape measure: stand
- * at 2.0 m and vision_demo should print about 2.0 m. */
-#define FOCAL_PX 1520.0f
+ * <distance_m>` (1553: tape-measured at 2.0 m using the tag's side length, 137
+ * detections, 2026-11-29; was 1520). Re-check with a tape measure: stand at 2.0 m and
+ * vision_demo should print about 2.0 m. */
+#define FOCAL_PX 1553.0f
 
 typedef struct frame_source frame_source_t;
 

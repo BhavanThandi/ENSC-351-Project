@@ -35,64 +35,95 @@ non-web code compiling for the board. What is left is the hardware.
 
 ## 2. Camera and Vision (Ishaan)
 
-- [ ] Once per board: `sudo bash deploy/vision_check.sh overlay` and reboot (the 7.2 kernel
+- [x] Once per board: `sudo bash deploy/vision_check.sh overlay` and reboot (the 7.2 kernel
       ships no BeagleY-AI camera overlay). Then `sudo bash deploy/vision_check.sh test`
       walks through this whole step. By hand instead:
-- [ ] `sudo sh deploy/camera_setup.sh`, then `./vision_demo 30` with the printed tag at a
+- [x] `sudo sh deploy/camera_setup.sh`, then `./vision_demo 30` with the printed tag at a
       tape-measured 2.0 m: distance reads about 2.0 m. Move it left: `offset_x` negative.
-- [ ] Re-check `FOCAL_PX` now that distance uses the tag's side length:
+      2026-11-29: 1.97 m (with FOCAL_PX 1520), offset_x -0.03 centred. The camera was held
+      upside down for this, so left read +0.32 and the tag read low (offset_y -0.75), as
+      expected for a 180-degree camera; it gets mounted the right way up. Board builds must
+      be Release (the CMake default on the board now): Debug runs Vision at ~3 frames/s.
+- [x] Re-check `FOCAL_PX` now that distance uses the tag's side length:
       record a still clip at 2.0 m and run `./marker_check clip.raw 2.0 4` (src/vision/README.md).
+      2026-11-29: 1553 px from 137 detections (was 1520), changed in frame_source.h.
 - [ ] Each person gets a **different tag ID**, printed with at least 1.6 cm extra white margin.
 - [ ] Detection while walking at a normal pace, at 1, 2 and 3 m.
 
 ## 3. Voice (Noah)
 
-- [ ] `arecord -l` to find the USB mic, then `ROBOT_VOICE_DEVICE=plughw:<card>,<dev> ./voice_demo`
+- [x] `arecord -l` to find the USB mic, then `ROBOT_VOICE_DEVICE=plughw:<card>,<dev> ./voice_demo`
       recognises "stop", "stay" and "follow me" (or `./voice_demo plughw:<card>,<dev>`).
+      Done 2026-11-29 with `plughw:CARD=Device,DEV=0` (use the card name; the number moves).
+      Works with the mic close to the mouth, including with the motors running and in the
+      full robot / systemd service. At ~1 m "stop" is not heard, so the mic must be worn
+      (wireless USB-receiver mic, to be retested). Results: `docs/ms2/voice_bench.txt`.
 
 ## 4. Balance hardware (Bhavan; battery connected, wheels off the ground)
 
-- [ ] `sudo ./balance_hwcheck motor left 0.2` / `right 0.2`: each wheel rolls **forward**,
+- [x] `sudo ./balance_hwcheck motor left 0.2` / `right 0.2`: each wheel rolls **forward**,
       and its encoder change has the same sign. Otherwise flip `MOTOR_*_SIGN` / `ENCODER_*_SIGN`.
-- [ ] Turn each wheel exactly once by hand with `sudo ./balance_hwcheck enc`: set
-      `ENCODER_COUNTS_PER_REV` (currently 1320).
-- [ ] Find the smallest duty that turns each wheel: set `MOTOR_DEADBAND`.
-- [ ] `sudo ./balance_hwcheck imu`: lean forward, tilt and rate go positive; read the tilt
-      when balanced by hand: `IMU_TILT_OFFSET_DEG`.
-- [ ] `sudo ./balance_hwcheck off` leaves every motor output at 0.
-- [ ] Rebuild after changing `balance_config.h`.
+      **Re-check after every re-wiring.** After final assembly (2026-11-30) the motors came
+      out crossed and reversed and the robot's drive-only loop ran the wheels flat out at
+      power-on; fixed in `balance_config.h` (left = pwmchip 3, right = 4, both signs -1).
+- [x] Turn each wheel exactly once by hand with `sudo ./balance_hwcheck enc`: set
+      `ENCODER_COUNTS_PER_REV` (currently 1436).
+- [x] Find the smallest duty that turns each wheel: set `MOTOR_DEADBAND`.
+- [x] `sudo ./balance_hwcheck imu`: lean forward, tilt and rate go positive; read the tilt
+      when balanced by hand: `IMU_TILT_OFFSET_DEG`. 2026-11-30, assembled: -1.4 deg.
+- [x] `sudo ./balance_hwcheck off` leaves every motor output at 0.
+- [x] Rebuild after changing `balance_config.h`.
+- [ ] `sudo ./balance_hwcheck servo 20`: camera tilts up. 2026-11-30: NOT working. The signal
+      is right (50 Hz, 2.0 ms at +45 on pin 12), but the first servo only buzzed and the
+      second worked once and then whined without moving; the 5 V servo supply also looked
+      dead. Camera mounted fixed for now. Check the 5 V supply and that nothing blocks the
+      camera before fitting another servo.
 
 ## 5. Drive-only on stabilizers (the demo fallback)
 
 - [ ] `sudo ./balance_demo 0 drive` (wheels off the ground first): `wheels=` follows `fwd=`,
       turning makes one wheel faster, standing still makes no noise. Then on the floor.
+      2026-11-30: `balance_demo 10 hold drive` with the wheels up stays completely still and
+      doesn't fight a hand-spun wheel. The robot has no stabilizer wheels yet, so the floor
+      part (and this demo fallback) needs a caster or skid on the case first.
 
 ## 6. The whole robot, started by hand
 
-- [ ] `sudo ROBOT_DRIVE_ONLY=1 ./robot` (on stabilizers) from `~/robot-pkg`. The log shows
+- [x] `sudo ROBOT_DRIVE_ONLY=1 ./robot` (on stabilizers) from `~/robot-pkg`. The log shows
       every module starting and `robot running`.
-- [ ] Laptop browser: `http://192.168.7.2:8080` shows the live camera picture with a box on
+- [x] Laptop browser: `http://192.168.7.2:8080` shows the live camera picture with a box on
       the tag. Unlock with the token printed in the log (or `ROBOT_WEB_TOKEN`).
+      (2026-11-30 over the phone hotspot: `http://<board's Wi-Fi address>:8080`.)
 - [ ] Press **Follow** with someone wearing the tag at about 3 m: the robot drives toward
       them and turns to keep them centred, stopping at the set distance (1.5 m).
-- [ ] Walk out of view: it turns toward where you went for 4 s, then waits; walk back in
-      and it follows again.
-- [ ] Two people with different tags: click the other one on the page; the robot switches.
+      2026-11-30 with the wheels in the air (no stabilizers): works. Forward up to +0.27 m/s
+      when far, backs off at -0.20 m/s when too close, 0 at the set distance, turns toward
+      the person. It flips FOLLOW/SEARCH often because the fixed camera (servo broken)
+      aims low and the tag leaves the top of the picture: aim the camera higher.
+      Note: without the service, run `deploy/camera_setup.sh` after each boot first.
+- [x] Walk out of view: it turns toward where you went for 4 s, then waits; walk back in
+      and it follows again. (2026-11-30, wheels in the air.)
+- [x] Two people with different tags: click the other one on the page; the robot switches.
+      (2026-11-30, wheels in the air: switched 34 -> 33 -> 34 -> 35; clicks beside a box are
+      dropped. Person IDs climb quickly because the tag keeps dropping out; see above.)
 - [ ] Push the controller stick while following: it drives from the controller; let go and
       it follows again after 1 s.
 - [ ] Say "stop": it stops (balances in place / stands still) even with the stick held;
       Menu (START) or "follow me" resumes.
 - [ ] Press **B**: motors off (log: `KILLED`). Menu re-arms.
-- [ ] Close the browser tab: the robot stops (log: `No controlling browser left`).
-- [ ] Ctrl+C: everything shuts down, motors off.
+- [x] Close the browser tab: the robot stops (log: `No controlling browser left`).
+- [x] Ctrl+C: everything shuts down, motors off. (Both 2026-11-30, wheels in the air.)
 
 ## 7. Starting on its own (systemd)
 
-- [ ] `sudo sh deploy/install.sh` (from `~/robot-pkg`), then edit `/opt/robot/robot.env`
+- [x] `sudo sh deploy/install.sh` (from `~/robot-pkg`), then edit `/opt/robot/robot.env`
       (`ROBOT_DRIVE_ONLY`, `ROBOT_VOICE_DEVICE`) and `sudo systemctl restart robot`.
-- [ ] Reboot the board: the robot comes up by itself (`sudo journalctl -u robot -f`).
-- [ ] Freeze test: `sudo kill -STOP $(pidof robot)`: within about 10 s the log shows a
+      **Reinstall after every config change**: `/opt/robot` keeps the old build otherwise.
+- [x] Reboot the board: the robot comes up by itself (`sudo journalctl -u robot -f`).
+      (2026-11-30, drive-only, wheels in the air.)
+- [x] Freeze test: `sudo kill -STOP $(pidof robot)`: within about 10 s the log shows a
       watchdog timeout and a fresh start, and the motors were zeroed in between.
+      (2026-11-30: watchdog kill after 3 s, `motor outputs off`, restarted 3 s later.)
 - [ ] For development, `sudo systemctl disable --now robot` stops it starting at boot.
 
 ## 8. Balancing (when the chassis is built)
