@@ -24,14 +24,20 @@ non-web code compiling for the board. What is left is the hardware.
 
 ## 1. Controller (Albert's module; anyone can run it)
 
-- [ ] Pair the Xbox controller (`src/behaviour/README.md`, "Pairing"). USB cable also works.
-- [ ] `sudo ./controller_demo` shows `connected` and the pad's name. The start-up line should
+- [x] Pair the Xbox controller (`src/behaviour/README.md`, "Pairing"). USB cable also works.
+      2026-12-01: the board's built-in Bluetooth (CC33xx) does not work on this image
+      (`hciconfig hci0 up` -> Input/output error), so pads pair through a USB Bluetooth
+      dongle (ASUS USB-BT600, Realtek, works out of the box). Two Xbox Series pads
+      (firmware 5.09, Bluetooth LE) connected but kept flashing and sent no input; a
+      firmware update (Xbox Accessories app) may fix that. A **PS5 DualSense** works:
+      Circle = kill, Options = re-arm.
+- [x] `sudo ./controller_demo` shows `connected` and the pad's name. The start-up line should
       say the X/Y swap is on for an Xbox pad.
-- [ ] Left stick forward reads `L(+0.00, +1.00)`, right reads `+1.00` on x.
-- [ ] Press each button: A = `SOUTH`, **B = `EAST` (the kill button)**, X = `WEST`, Y = `NORTH`,
+- [x] Left stick forward reads `L(+0.00, +1.00)`, right reads `+1.00` on x.
+- [x] Press each button: A = `SOUTH`, **B = `EAST` (the kill button)**, X = `WEST`, Y = `NORTH`,
       Menu = `START` (re-arm), LB/RB = `L1`/`R1`, triggers past half = `L2`/`R2`.
       If X/Y are the wrong way round: `CONTROLLER_SWAP_NORTH_WEST=0` (or `1`).
-- [ ] Turn the controller off: `connected` goes false within a second or two.
+- [x] Turn the controller off: `connected` goes false within a second or two.
 
 ## 2. Camera and Vision (Ishaan)
 
@@ -56,8 +62,10 @@ non-web code compiling for the board. What is left is the hardware.
       recognises "stop", "stay" and "follow me" (or `./voice_demo plughw:<card>,<dev>`).
       Done 2026-11-29 with `plughw:CARD=Device,DEV=0` (use the card name; the number moves).
       Works with the mic close to the mouth, including with the motors running and in the
-      full robot / systemd service. At ~1 m "stop" is not heard, so the mic must be worn
-      (wireless USB-receiver mic, to be retested). Results: `docs/ms2/voice_bench.txt`.
+      full robot / systemd service. At ~1 m "stop" is not heard, so the mic must be worn.
+      2026-12-01, worn wireless mic (USB receiver, same card name) at 2-3 m: stop 10/10,
+      stay 10/10, follow me 10/10 after its threshold went to 1e-15, no false follow me.
+      Results: `docs/ms2/voice_bench.txt`.
 
 ## 4. Balance hardware (Bhavan; battery connected, wheels off the ground)
 
@@ -73,11 +81,10 @@ non-web code compiling for the board. What is left is the hardware.
       when balanced by hand: `IMU_TILT_OFFSET_DEG`. 2026-11-30, assembled: -1.4 deg.
 - [x] `sudo ./balance_hwcheck off` leaves every motor output at 0.
 - [x] Rebuild after changing `balance_config.h`.
-- [ ] `sudo ./balance_hwcheck servo 20`: camera tilts up. 2026-11-30: NOT working. The signal
-      is right (50 Hz, 2.0 ms at +45 on pin 12), but the first servo only buzzed and the
-      second worked once and then whined without moving; the 5 V servo supply also looked
-      dead. Camera mounted fixed for now. Check the 5 V supply and that nothing blocks the
-      camera before fitting another servo.
+- Camera tilt servo: **dropped** (2026-12-01). The camera is fixed in place, aimed at chest
+  height. (On 2026-11-30 the signal was right, 50 Hz and 2.0 ms at +45 on pin 12, but two
+  servos failed and the 5 V servo supply looked dead.) The code still sends the servo
+  signal on pin 12; with nothing connected it does nothing.
 
 ## 5. Drive-only on stabilizers (the demo fallback)
 
@@ -94,8 +101,11 @@ non-web code compiling for the board. What is left is the hardware.
 - [x] Laptop browser: `http://192.168.7.2:8080` shows the live camera picture with a box on
       the tag. Unlock with the token printed in the log (or `ROBOT_WEB_TOKEN`).
       (2026-11-30 over the phone hotspot: `http://<board's Wi-Fi address>:8080`.)
-- [ ] Press **Follow** with someone wearing the tag at about 3 m: the robot drives toward
+- [x] Press **Follow** with someone wearing the tag at about 3 m: the robot drives toward
       them and turns to keep them centred, stopping at the set distance (1.5 m).
+      2026-12-01 on the floor, balancing: follows (+0.04..+0.14 m/s approaching, -0.05 when
+      too close), searches and re-finds the tag. Behaviour asked for camera +28..+30 deg the
+      whole time: the fixed camera needs to point about 20-30 deg higher.
       2026-11-30 with the wheels in the air (no stabilizers): works. Forward up to +0.27 m/s
       when far, backs off at -0.20 m/s when too close, 0 at the set distance, turns toward
       the person. It flips FOLLOW/SEARCH often because the fixed camera (servo broken)
@@ -106,11 +116,14 @@ non-web code compiling for the board. What is left is the hardware.
 - [x] Two people with different tags: click the other one on the page; the robot switches.
       (2026-11-30, wheels in the air: switched 34 -> 33 -> 34 -> 35; clicks beside a box are
       dropped. Person IDs climb quickly because the tag keeps dropping out; see above.)
-- [ ] Push the controller stick while following: it drives from the controller; let go and
+- [x] Push the controller stick while following: it drives from the controller; let go and
       it follows again after 1 s.
-- [ ] Say "stop": it stops (balances in place / stands still) even with the stick held;
+- [x] Say "stop": it stops (balances in place / stands still) even with the stick held;
       Menu (START) or "follow me" resumes.
-- [ ] Press **B**: motors off (log: `KILLED`). Menu re-arms.
+- [x] Press **B**: motors off (log: `KILLED`). Menu re-arms.
+      (These three 2026-12-01 with the DualSense and the worn wireless mic, wheels in the
+      air. A fall, e.g. turning the robot over, latches `STOP: fallen`; Options, "follow
+      me" or webpage Stop -> Follow clears it.)
 - [x] Close the browser tab: the robot stops (log: `No controlling browser left`).
 - [x] Ctrl+C: everything shuts down, motors off. (Both 2026-11-30, wheels in the air.)
 
@@ -128,6 +141,16 @@ non-web code compiling for the board. What is left is the hardware.
 
 ## 8. Balancing (when the chassis is built)
 
-- [ ] `sudo ./balance_demo 0 hold` with someone ready to catch it; tune per
+- [x] `sudo ./balance_demo 0 hold` with someone ready to catch it; tune per
       src/balance/README.md ("Tuning on the real robot"), gains on the command line.
-- [ ] Then `ROBOT_DRIVE_ONLY=0` and repeat step 6 balancing.
+      2026-12-01 (solo, with a leash; start it lying on its casing, raise it after the gyro
+      calibration): direction check with speed_kp=0 first (wheels up), then 7 floor tries.
+      Kept ANGLE_KP 0.20, ANGLE_KD 0.003, SPEED_KP 10, SPEED_KI 3 (balance_config.h):
+      tilt sd ~0.1 deg, wheels still ~40% of the time, a small rock/buzz from backlash.
+- [x] Then `ROBOT_DRIVE_ONLY=0` and repeat step 6 balancing.
+      2026-12-01: balances, follows, stick driving (forward/back, turning +-45 deg/s), Circle
+      kill and Options re-arm all work. After raising it from the floor it only balances in
+      place (fall latch) until Options, "follow me" or webpage Stop -> Follow.
+      Before that run the IMU's VCC wire had come loose (robot crash-looped with "no reply
+      at 0x68"), and one earlier attempt ended with the whole board losing power, probably
+      a flat battery: charge it before demos.
