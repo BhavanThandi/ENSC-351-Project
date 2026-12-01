@@ -103,6 +103,28 @@ pocketsphinx is one single-threaded process; it does not need a real-time priori
     /kws_board.log (pocketsphinx command line: -logfn /kws_board.log). Under sudo
     it goes to /root/ or the user's home depending on how sudo was called.
 
+## Wireless mic retest, 2026-12-01
+Mic: wireless lavalier with a USB receiver (Jieli "USB Composite Device",
+USB 3654:4455). It also comes up as ALSA card "Device", so
+plughw:CARD=Device,DEV=0 is unchanged. Native format 48 kHz mono S16 (what
+voice.c asks for). Worn on the collar, speaker 2-3 m from the robot.
+Level: peak -3.5 dB, RMS -32.6 dB (wired mic at 1 m: RMS -54 dB).
+
+Run       kws follow/stay/stop  word       said spotted published missed  false in 60 s talk (raw / published)
+wireless  1e-5/1e-10/1e-10      stop        10   10     10          0       1 / 1
+                                stay        10   10     10          0       1 / 0
+                                follow me   10    6      6          4       0 / 0
+
+Replays of the same audio, follow me threshold only (stay/stop 1e-10):
+  1e-1 .. 1e-8: 6/10   1e-10, 1e-12: 8/10   1e-15, 1e-20: 10/10, all with 0 false
+  follow me in the talk minute.
+1e-15 on the earlier recordings: 10/10 and 0 false follow me with the mic close to
+the mouth (quiet, motors_close); 1 false only with the wired mic ~1 m away
+(quiet_1m), which is no longer how the mic is used.
+-> follow me changed 1e-5 -> 1e-15. "stop" now works at 2-3 m with the worn mic
+(the wired mic heard 0/10 at 1 m). CPU unchanged (pocketsphinx ~14 %, ffmpeg ~2 %,
+arecord ~1 % of one core).
+
 ## Raw voice_demo output
 --- quiet: voice_demo output (prompts: 07:21:25 stop x10, 07:22:03 stay x10, 07:22:41 follow me x10, talk 07:23:19-07:24:19)
 07:21:33.107 voice_to_behaviour: STOP (seq=1, confidence=0.884)
@@ -190,3 +212,31 @@ pocketsphinx is one single-threaded process; it does not need a real-time priori
 08:34:18.599 voice_to_behaviour: FOLLOW (seq=28, confidence=0.888)
 08:34:41.679 voice_to_behaviour: STAY (seq=29, confidence=0.846)
 08:35:19.185 voice_to_behaviour: STAY (seq=30, confidence=0.842)
+--- wireless: voice_demo output (follow me /1e-5/; prompts: 09:08:53 stop x10, 09:09:31 stay x10, 09:10:09 follow me x10, talk 09:10:47-09:11:47)
+09:08:56.087 voice_to_behaviour: STOP (seq=1, confidence=0.889)
+09:08:58.744 voice_to_behaviour: STOP (seq=2, confidence=0.919)
+09:09:01.982 voice_to_behaviour: STOP (seq=3, confidence=0.907)
+09:09:05.562 voice_to_behaviour: STOP (seq=4, confidence=0.922)
+09:09:08.983 voice_to_behaviour: STOP (seq=5, confidence=0.909)
+09:09:12.484 voice_to_behaviour: STOP (seq=6, confidence=0.921)
+09:09:16.145 voice_to_behaviour: STOP (seq=7, confidence=0.916)
+09:09:19.486 voice_to_behaviour: STOP (seq=8, confidence=0.877)
+09:09:23.227 voice_to_behaviour: STOP (seq=9, confidence=0.898)
+09:09:26.828 voice_to_behaviour: STOP (seq=10, confidence=0.877)
+09:09:33.304 voice_to_behaviour: STAY (seq=11, confidence=0.88)
+09:09:36.644 voice_to_behaviour: STAY (seq=12, confidence=0.907)
+09:09:40.144 voice_to_behaviour: STAY (seq=13, confidence=0.893)
+09:09:43.544 voice_to_behaviour: STAY (seq=14, confidence=0.89)
+09:09:46.621 voice_to_behaviour: STAY (seq=15, confidence=0.875)
+09:09:50.884 voice_to_behaviour: STAY (seq=16, confidence=0.902)
+09:09:54.465 voice_to_behaviour: STAY (seq=17, confidence=0.899)
+09:09:57.805 voice_to_behaviour: STAY (seq=18, confidence=0.909)
+09:10:01.124 voice_to_behaviour: STAY (seq=19, confidence=0.889)
+09:10:04.704 voice_to_behaviour: STAY (seq=20, confidence=0.882)
+09:10:14.963 voice_to_behaviour: FOLLOW (seq=21, confidence=0.874)
+09:10:25.752 voice_to_behaviour: FOLLOW (seq=22, confidence=0.884)
+09:10:29.073 voice_to_behaviour: FOLLOW (seq=23, confidence=0.892)
+09:10:32.655 voice_to_behaviour: FOLLOW (seq=24, confidence=0.898)
+09:10:40.180 voice_to_behaviour: FOLLOW (seq=25, confidence=0.885)
+09:10:42.997 voice_to_behaviour: FOLLOW (seq=26, confidence=0.874)
+09:11:19.857 voice_to_behaviour: STOP (seq=27, confidence=0.857)
