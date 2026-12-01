@@ -74,8 +74,11 @@
 #define IMU_ACCEL_FWD_SIGN -1.0f /* leaning forward makes gravity show up as -x */
 #define IMU_ACCEL_UP_AXIS 2      /* axis pointing up */
 
-/* Tilt reading when the robot is truly balanced (IMU not mounted perfectly level). */
-#define IMU_TILT_OFFSET_DEG 0.0f
+/* Tilt reading when the robot is truly balanced (IMU not mounted perfectly level).
+ * Measured 2026-11-30 after final assembly: held by hand at the balance point for 10 s,
+ * accel-only tilt -1.38 deg on average (sd 0.48). Fine-tune while balancing: if it
+ * keeps drifting forward, make this more positive. */
+#define IMU_TILT_OFFSET_DEG -1.4f
 
 /* ---- HARDWARE: motors (one DRV8871 per motor, A = IN1, B = IN2) --------------- */
 
@@ -86,22 +89,25 @@
  * Read from the board 2026-11-16: pwmchip3 = 23000000 (ePWM0), pwmchip4 = 23010000
  * (ePWM1), pwmchip2 = 23120000 (eCAP2). */
 #define MOTOR_PWM_FREQ_HZ 20000 /* DRV8871 takes up to 200 kHz; 20 kHz is above hearing */
-/* Swapped 2026-11-28: on the mounted chassis ePWM1 (pins 31/33) drives the robot's
- * LEFT wheel and ePWM0 (pins 10/8) the RIGHT one. */
-#define MOTOR_LEFT_A_CHIP 4
+/* Swapped 2026-11-28: on the mounted chassis ePWM1 (pins 31/33) drove the robot's
+ * LEFT wheel and ePWM0 (pins 10/8) the RIGHT one.
+ * Swapped back 2026-11-30 after final assembly in the box: chip 4 (ePWM1) at +0.2 now
+ * turned the RIGHT wheel backward (right encoder -1370) and chip 3 (ePWM0) the LEFT
+ * wheel backward (left encoder -1322), so left = chip 3, right = chip 4, signs -1. */
+#define MOTOR_LEFT_A_CHIP 3
 #define MOTOR_LEFT_A_CHANNEL 0
-#define MOTOR_LEFT_B_CHIP 4
+#define MOTOR_LEFT_B_CHIP 3
 #define MOTOR_LEFT_B_CHANNEL 1
-#define MOTOR_RIGHT_A_CHIP 3
+#define MOTOR_RIGHT_A_CHIP 4
 #define MOTOR_RIGHT_A_CHANNEL 0
-#define MOTOR_RIGHT_B_CHIP 3
+#define MOTOR_RIGHT_B_CHIP 4
 #define MOTOR_RIGHT_B_CHANNEL 1
 
 /* Flip to -1 if a wheel spins backwards for a positive command. Bench test 2026-11-28
  * (before the swap): ePWM0 at +0.2 with sign +1 rolled the right wheel forward (+1257
  * counts); ePWM1 at +0.2 with sign -1 rolled the left wheel backward (-1132). */
-#define MOTOR_LEFT_SIGN 1.0f
-#define MOTOR_RIGHT_SIGN 1.0f
+#define MOTOR_LEFT_SIGN -1.0f  /* -1 since the 2026-11-30 re-wiring (see the chips above) */
+#define MOTOR_RIGHT_SIGN -1.0f
 
 /* Duty below which the motor doesn't turn (gearbox friction). The controller adds
  * this so small commands still move the wheels. Measured 2026-11-28, wheels in the

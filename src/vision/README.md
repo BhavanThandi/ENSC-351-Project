@@ -113,7 +113,7 @@ On synthetic clips Vision reads 1.0, 2.0 and 3.0 m to within 0.3% (also for a ta
 
 ### Calibrating
 
-`FOCAL_PX` (in `frame_source.h`) is **1520**, measured with a tape measure at 2.0 m, back when distance used the tag's box height. For an upright tag facing the camera the side length is the same, but **re-check it** with `marker_check` (below, now using the side length) at 2.0 m. To redo it: record a clip with the tag still at a measured distance, then
+`FOCAL_PX` (in `frame_source.h`) is **1553**, re-measured on 2026-11-29 with `marker_check` (using the tag's side length) on a still clip at a tape-measured 2.0 m (137 detections). It was 1520, which read 1.97 m at 2.0 m. To redo it: record a clip with the tag still at a measured distance, then
 
 ```sh
 ./marker_check clip.raw 2.0 4

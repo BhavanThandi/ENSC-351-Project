@@ -21,7 +21,8 @@
 
 extern char **environ;
 
-/* Follow uses the tested threshold. The shorter words start more strictly. */
+/* Thresholds from the bench test (docs/ms2/voice_bench.txt). "follow me" at 1e-20
+ * fired on normal speech; 1e-10..1e-1 caught every real one with no false hits. */
 static const char CAPTURE_COMMAND[] =
     "set -o pipefail\n"
     "for tool in arecord ffmpeg pocketsphinx_continuous; do\n"
@@ -32,7 +33,7 @@ static const char CAPTURE_COMMAND[] =
     "-f s16le -ar 48000 -ac 1 -i pipe:0 "
     "-af highpass=f=80 -ar 16000 -ac 1 -f s16le pipe:1 |\n"
     "pocketsphinx_continuous -infile /dev/stdin -time yes -logfn \"$HOME/kws_board.log\" "
-    "-kws <(printf '%s\\n' 'follow me /1e-20/' 'stay /1e-10/' 'stop /1e-10/')\n";
+    "-kws <(printf '%s\\n' 'follow me /1e-5/' 'stay /1e-10/' 'stop /1e-10/')\n";
 
 static voice_io_t s_io;
 static module_thread_t s_thread;

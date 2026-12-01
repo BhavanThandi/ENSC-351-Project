@@ -12,9 +12,11 @@ The Behaviour module owns the decision to act on a message.
 
 The runtime packages are `alsa-utils`, `ffmpeg`, `pocketsphinx`, and
 `pocketsphinx-en-us`. Stop any standalone recording or keyword pipeline before
-testing. Run `arecord -l` and use the USB adapter's card and device numbers
-in the command below. On the board tested with the standalone pipeline, they
-were `1,0`.
+testing. Run `arecord -l` to find the USB adapter, and use its card *name*
+rather than its number, because the number can change after a reboot. The
+wired C-Media mic shows up as card `Device`, so its device is
+`plughw:CARD=Device,DEV=0` (Debian 13 ships PocketSphinx 0.8+5prealpha, which
+still has `pocketsphinx_continuous`).
 
 From the project root on the board:
 
@@ -23,7 +25,7 @@ gcc -std=c11 -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L \
   -Iinclude -Isrc src/voice/tools/voice_demo.c src/voice/voice.c \
   src/common/mailbox.c src/common/module_thread.c src/common/time_util.c \
   -pthread -o voice_demo
-./voice_demo hw:1,0
+./voice_demo plughw:CARD=Device,DEV=0
 ```
 
 The CMake build also provides the `voice_demo` target. The demo runs the
@@ -31,10 +33,28 @@ voice module and reads its mailbox without starting the other robot modules.
 Say one phrase at a time, with a short pause afterwards. The expected output
 is a `voice_to_behaviour` event with `FOLLOW`, `STAY`, or `STOP`, a sequence
 number, and the PocketSphinx score. Check for false triggers with a few
-unrelated phrases. Press Ctrl+C to exit. Decoder diagnostics are saved to
-`~/kws_board.log`.
+unrelated phrases. Press Ctrl+C to exit. The `Broken pipe` messages from
+FFmpeg at exit are harmless. Decoder diagnostics are saved to
+`$HOME/kws_board.log`; the systemd service has no `HOME`, so there it is
+`/kws_board.log`.
 
 The full robot program enables live capture when started with, for example,
-`ROBOT_VOICE_DEVICE=hw:1,0 ./robot`. Use the device reported by `arecord -l`.
-The thresholds for `stay` and `stop` are initial settings and need testing on
-the board with your microphone and background noise.
+`ROBOT_VOICE_DEVICE=plughw:CARD=Device,DEV=0 ./robot`.
+
+## Bench results (2026-11-29)
+
+Details are in `docs/ms2/voice_bench.txt`.
+
+- With the mic close to the mouth, every word was spotted: stop, stay and
+  follow me each 10/10. With the motors running, stop was 9/10. There were
+  no false "follow me" detections, and motor noise did not matter.
+- At about 1 m, "stop" was not heard at all, and no threshold fixes that
+  without many false stops. The mic therefore has to be worn by the person
+  (the plan is a wireless mic with a USB receiver).
+- `follow me` was changed from `/1e-20/` to `/1e-5/`. At 1e-20 it fired about
+  5 times a minute on normal speech; from 1e-10 to 1e-1 it caught every real
+  one with no false hits. `stay` and `stop` stay at `/1e-10/`.
+- The confidence is 0.82 to 0.94 for real and false detections alike, so
+  Behaviour's 0.5 minimum never filters anything.
+- An event arrives about 1.5 s after the word. Voice uses about 20% of one
+  core.

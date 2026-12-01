@@ -129,7 +129,7 @@ do_test() {
         || die "recording failed (see $LOGS/record.txt)"
     "$PKG/marker_check" "$clip" 2.0 4 > "$LOGS/marker_check.txt" 2>&1
     tail -2 "$LOGS/marker_check.txt"
-    echo "  FOCAL_PX is now 1520 (src/vision/frame_source.h); change it if this differs by more than ~2%"
+    echo "  FOCAL_PX is now 1553 (src/vision/frame_source.h); change it if this differs by more than ~2%"
     rm -f "$clip"
 
     for m in 1 2 3; do

@@ -1,0 +1,192 @@
+# Voice bench test on the BeagleY-AI, 2026-11-29 (integration_test.md step 3)
+# Board: Debian 13 trixie, kernel 7.2. Mic: C-Media "USB PnPnd Device" (wired),
+# ALSA card 1, name "Device" -> use plughw:CARD=Device,DEV=0 (card numbers move:
+# the same mic was card 0 on an earlier boot).
+# Packages: alsa-utils 1.2.14, ffmpeg 7.1.5, pocketsphinx + pocketsphinx-en-us
+# 0.8+5prealpha (NOT 5.x), so /usr/bin/pocketsphinx_continuous exists and the
+# CAPTURE_COMMAND in voice.c works unchanged.
+# Mixer: Mic Capture Volume 0/16, Auto Gain Control on (left as is).
+
+## Method
+Each run: ~/voice_bench/run.sh prompted each word every 3.5 s (10x "stop",
+10x "stay", 10x "follow me"), then 60 s of normal talking without the commands.
+voice_demo read the mic through dsnoop:CARD=Device,DEV=0 while a second arecord
+saved the same audio, so the audio could be replayed afterwards through the
+same ffmpeg + pocketsphinx_continuous pipeline as voice.c (replay.sh) to see the
+raw output and try other -kws thresholds without saying the words again.
+"Spotted" = keyword in pocketsphinx's raw output; "published" = event that
+voice_demo printed (what Behaviour would get).
+
+## Results
+Run            mic position          kws follow/stay/stop  word       said spotted published missed  false in 60 s talk (raw / published)
+quiet          mic at the mouth      1e-20/1e-10/1e-10     stop        10   10      9 (*)      0       2 / 1
+                                                           stay        10   10     10          0       2 / 0 (same utterance as a stop)
+                                                           follow me   10   10     10          0       0 / 0
+quiet_1m       ~1 m, no motors       1e-20/1e-10/1e-10     stop        10    0      0         10       0 / 0
+                                                           stay        10   10      9          1 (**)  1 / 0
+                                                           follow me   10   10     10          0       5 / 4   <- unsafe
+motors_close   mic ~15-20 cm from    1e-5/1e-10/1e-10      stop        10    9      8 (*)      1       0 / 0
+               mouth, both motors                          stay        10   10     10          0       1 / 2
+               running at 0.3 duty                         follow me   10   10     10          0       0 / 0
+               (wheels off ground)
+(*) two keywords in one utterance give one event (voice.c publishes the first
+matching segment), e.g. two "stop"s said ~2 s apart. Not a miss.
+(**) missed live (prompt 4, no event for 7 s) although the replay of the same
+     audio spots it: the live and replayed utterance boundaries differ slightly.
+
+Replaying the quiet_1m audio with the new follow me /1e-5/ gives 10/10 and no
+false "follow me". Motor noise did not raise the background level at a close mic
+(median 1 s RMS -68 dB with motors vs -65 dB quiet) and caused no false stop or
+follow me.
+
+## Answers to the two specific checks
+a) "follow me" IS printed as one segment line by pocketsphinx_continuous
+   (kws search), e.g.
+       follow me
+       follow me  80.530 80.950 0.924124
+   so handle_result() publishes FOLLOW. No parsing change needed.
+b) Confidence (posterior from -time yes) is 0.82..0.94 for real words AND for
+   false hits; never below 0.5, never exactly 1.0. Behaviour's
+   VOICE_MIN_CONFIDENCE 0.5 therefore never filters anything; the -kws
+   thresholds are the only real filter.
+
+## Threshold sweep (replays of the saved audio; counts = raw detections)
+follow me (stay/stop 1e-10):
+  quiet_1m:  1e-30: 10 hits, 16 false in talk (+2 in the stop block)
+             1e-20: 10 hits,  5 false   (the old setting)
+             1e-15: 10 hits,  1 false
+             1e-10, 1e-5, 1e-3, 1e-1: 10 hits, 0 false
+  quiet:     1e-30: 2 false; 1e-20 .. 1e-1: 10 hits, 0 false
+  -> changed to /1e-5/ (middle of the clean range).
+stop at ~1 m (quiet_1m, follow 1e-10):
+  1e-10: 0/10   1e-20: 0/10, 1 false   1e-25: 5/10, 7 false   1e-30: 9/10, 16 false
+  and at 1e-25 / 1e-30 false "stop"s also land inside "follow me" utterances
+  (3 / 5 of 10 at the mouth), which turns those into STOP. -> left at /1e-10/.
+  +10/+15/+20 dB digital gain did not bring "stop" back (pocketsphinx normalises
+  level) and raised false "follow me" from 5 to 9.
+stay:  1e-5 removes the false stays in "quiet" (10/10 kept) but drops real stays
+  at ~1 m (5/10) -> left at /1e-10/.
+Conclusion: at ~1 m this mic cannot hear "stop" reliably with any threshold, so
+a body-worn mic is needed. Decision 2026-11-29: a wireless lavalier with a USB
+receiver (it shows up as an ALSA USB card; only ROBOT_VOICE_DEVICE changes).
+Until then, speak close to the wired mic. Retest with the wireless mic.
+
+## Latency
+An event is published ~1.3-1.6 s after the word ends (pocketsphinx waits for the
+end of the utterance).
+
+## CPU (step 5; top -b every 5 s during the 3-minute runs, 4 cores)
+pocketsphinx_continuous  15-18 % of one core average, peaks ~33 %
+ffmpeg                   ~2 % (one 14-16 % sample at start-up)
+arecord                  ~1 %
+total voice              ~20 % of one core (~5 % of the board); board stayed ~94 % idle.
+pocketsphinx is one single-threaded process; it does not need a real-time priority.
+
+## Full program (step 6)
+6a: sudo ROBOT_DRIVE_ONLY=1 ROBOT_VOICE_DEVICE=plughw:CARD=Device,DEV=0 ./robot,
+    wheels off the ground (log: ~/voice_bench/robot_voice.log):
+      [behaviour] heard "STOP" (confidence 0.88)    [behaviour] STOP: voice stop
+      [behaviour] heard "FOLLOW" (confidence 0.93)  [behaviour] STOP: webpage stop   <- latch cleared
+      [behaviour] heard "STAY" (confidence 0.88)    [behaviour] STOP: voice stay
+      [behaviour] heard "FOLLOW" (confidence 0.88)  [behaviour] STOP: webpage stop
+    (Mode stays STOP after the clear because the webpage is in Stop.)
+    Note: an earlier attempt where the wheels spun the whole time turned out not
+    to be drive-only (the pasted command line was split); with drive-only
+    confirmed in the log the wheels stayed still.
+6b: systemd service (deploy/install.sh, /opt/robot/robot.env with
+    ROBOT_DRIVE_ONLY=1 and ROBOT_VOICE_DEVICE=plughw:CARD=Device,DEV=0):
+      03:32:17 heard "STOP" (0.87)    STOP: voice stop
+      03:32:21 heard "FOLLOW" (0.93)  STOP: webpage stop
+      03:32:25 heard "STAY" (0.89)    STOP: voice stay
+      03:32:29 heard "FOLLOW" (0.93)  STOP: webpage stop
+    The service has no HOME, so -logfn "$HOME/kws_board.log" writes
+    /kws_board.log (pocketsphinx command line: -logfn /kws_board.log). Under sudo
+    it goes to /root/ or the user's home depending on how sudo was called.
+
+## Raw voice_demo output
+--- quiet: voice_demo output (prompts: 07:21:25 stop x10, 07:22:03 stay x10, 07:22:41 follow me x10, talk 07:23:19-07:24:19)
+07:21:33.107 voice_to_behaviour: STOP (seq=1, confidence=0.884)
+07:21:34.114 voice_to_behaviour: STOP (seq=2, confidence=0.852)
+07:21:37.634 voice_to_behaviour: STOP (seq=3, confidence=0.862)
+07:21:40.791 voice_to_behaviour: STOP (seq=4, confidence=0.851)
+07:21:44.513 voice_to_behaviour: STOP (seq=5, confidence=0.888)
+07:21:48.073 voice_to_behaviour: STOP (seq=6, confidence=0.888)
+07:21:51.412 voice_to_behaviour: STOP (seq=7, confidence=0.89)
+07:21:56.262 voice_to_behaviour: STOP (seq=8, confidence=0.912)
+07:21:59.078 voice_to_behaviour: STOP (seq=9, confidence=0.888)
+07:22:07.370 voice_to_behaviour: STAY (seq=10, confidence=0.869)
+07:22:09.140 voice_to_behaviour: STAY (seq=11, confidence=0.921)
+07:22:14.031 voice_to_behaviour: STAY (seq=12, confidence=0.896)
+07:22:16.043 voice_to_behaviour: STAY (seq=13, confidence=0.905)
+07:22:19.303 voice_to_behaviour: STAY (seq=14, confidence=0.911)
+07:22:22.642 voice_to_behaviour: STAY (seq=15, confidence=0.906)
+07:22:26.063 voice_to_behaviour: STAY (seq=16, confidence=0.903)
+07:22:30.027 voice_to_behaviour: STAY (seq=17, confidence=0.9)
+07:22:33.205 voice_to_behaviour: STAY (seq=18, confidence=0.901)
+07:22:37.470 voice_to_behaviour: STAY (seq=19, confidence=0.896)
+07:22:45.119 voice_to_behaviour: FOLLOW (seq=20, confidence=0.918)
+07:22:47.170 voice_to_behaviour: FOLLOW (seq=21, confidence=0.935)
+07:22:50.329 voice_to_behaviour: FOLLOW (seq=22, confidence=0.919)
+07:22:53.668 voice_to_behaviour: FOLLOW (seq=23, confidence=0.927)
+07:22:57.269 voice_to_behaviour: FOLLOW (seq=24, confidence=0.93)
+07:23:00.749 voice_to_behaviour: FOLLOW (seq=25, confidence=0.925)
+07:23:04.308 voice_to_behaviour: FOLLOW (seq=26, confidence=0.923)
+07:23:07.708 voice_to_behaviour: FOLLOW (seq=27, confidence=0.934)
+07:23:11.287 voice_to_behaviour: FOLLOW (seq=28, confidence=0.931)
+07:23:15.152 voice_to_behaviour: FOLLOW (seq=29, confidence=0.924)
+07:24:01.855 voice_to_behaviour: STOP (seq=30, confidence=0.843)
+--- quiet_1m: voice_demo output (prompts: 07:41:49 stop x10, 07:42:27 stay x10, 07:43:05 follow me x10, talk 07:43:43-07:44:43)
+07:42:29.706 voice_to_behaviour: STAY (seq=1, confidence=0.847)
+07:42:32.946 voice_to_behaviour: STAY (seq=2, confidence=0.863)
+07:42:36.345 voice_to_behaviour: STAY (seq=3, confidence=0.853)
+07:42:43.507 voice_to_behaviour: STAY (seq=4, confidence=0.845)
+07:42:47.006 voice_to_behaviour: STAY (seq=5, confidence=0.857)
+07:42:50.426 voice_to_behaviour: STAY (seq=6, confidence=0.852)
+07:42:54.025 voice_to_behaviour: STAY (seq=7, confidence=0.861)
+07:42:57.747 voice_to_behaviour: STAY (seq=8, confidence=0.848)
+07:43:01.668 voice_to_behaviour: STAY (seq=9, confidence=0.855)
+07:43:07.985 voice_to_behaviour: FOLLOW (seq=10, confidence=0.882)
+07:43:12.573 voice_to_behaviour: FOLLOW (seq=11, confidence=0.894)
+07:43:15.008 voice_to_behaviour: FOLLOW (seq=12, confidence=0.893)
+07:43:18.327 voice_to_behaviour: FOLLOW (seq=13, confidence=0.908)
+07:43:21.604 voice_to_behaviour: FOLLOW (seq=14, confidence=0.908)
+07:43:25.205 voice_to_behaviour: FOLLOW (seq=15, confidence=0.912)
+07:43:29.290 voice_to_behaviour: FOLLOW (seq=16, confidence=0.897)
+07:43:32.286 voice_to_behaviour: FOLLOW (seq=17, confidence=0.906)
+07:43:36.350 voice_to_behaviour: FOLLOW (seq=18, confidence=0.921)
+07:43:39.207 voice_to_behaviour: FOLLOW (seq=19, confidence=0.912)
+07:43:52.087 voice_to_behaviour: FOLLOW (seq=20, confidence=0.827)
+07:44:10.728 voice_to_behaviour: FOLLOW (seq=21, confidence=0.832)
+07:44:15.338 voice_to_behaviour: FOLLOW (seq=22, confidence=0.833)
+07:44:26.107 voice_to_behaviour: FOLLOW (seq=23, confidence=0.834)
+--- motors_close: voice_demo output (prompts: 08:32:28 stop x10, 08:33:06 stay x10, 08:33:44 follow me x10, talk 08:34:23-08:35:23)
+08:32:34.230 voice_to_behaviour: STOP (seq=1, confidence=0.879)
+08:32:37.550 voice_to_behaviour: STOP (seq=2, confidence=0.902)
+08:32:40.870 voice_to_behaviour: STOP (seq=3, confidence=0.895)
+08:32:45.294 voice_to_behaviour: STOP (seq=4, confidence=0.898)
+08:32:51.347 voice_to_behaviour: STOP (seq=5, confidence=0.855)
+08:32:54.707 voice_to_behaviour: STOP (seq=6, confidence=0.871)
+08:32:58.248 voice_to_behaviour: STOP (seq=7, confidence=0.883)
+08:33:01.707 voice_to_behaviour: STOP (seq=8, confidence=0.853)
+08:33:08.565 voice_to_behaviour: STAY (seq=9, confidence=0.883)
+08:33:12.084 voice_to_behaviour: STAY (seq=10, confidence=0.882)
+08:33:15.384 voice_to_behaviour: STAY (seq=11, confidence=0.892)
+08:33:18.782 voice_to_behaviour: STAY (seq=12, confidence=0.886)
+08:33:22.322 voice_to_behaviour: STAY (seq=13, confidence=0.888)
+08:33:26.243 voice_to_behaviour: STAY (seq=14, confidence=0.906)
+08:33:29.543 voice_to_behaviour: STAY (seq=15, confidence=0.899)
+08:33:33.063 voice_to_behaviour: STAY (seq=16, confidence=0.886)
+08:33:36.624 voice_to_behaviour: STAY (seq=17, confidence=0.885)
+08:33:39.923 voice_to_behaviour: STAY (seq=18, confidence=0.907)
+08:33:46.920 voice_to_behaviour: FOLLOW (seq=19, confidence=0.919)
+08:33:50.541 voice_to_behaviour: FOLLOW (seq=20, confidence=0.919)
+08:33:54.039 voice_to_behaviour: FOLLOW (seq=21, confidence=0.907)
+08:33:57.338 voice_to_behaviour: FOLLOW (seq=22, confidence=0.916)
+08:34:00.496 voice_to_behaviour: FOLLOW (seq=23, confidence=0.898)
+08:34:04.277 voice_to_behaviour: FOLLOW (seq=24, confidence=0.905)
+08:34:08.179 voice_to_behaviour: FOLLOW (seq=25, confidence=0.888)
+08:34:11.678 voice_to_behaviour: FOLLOW (seq=26, confidence=0.905)
+08:34:15.320 voice_to_behaviour: FOLLOW (seq=27, confidence=0.894)
+08:34:18.599 voice_to_behaviour: FOLLOW (seq=28, confidence=0.888)
+08:34:41.679 voice_to_behaviour: STAY (seq=29, confidence=0.846)
+08:35:19.185 voice_to_behaviour: STAY (seq=30, confidence=0.842)
