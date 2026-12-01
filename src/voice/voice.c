@@ -21,8 +21,9 @@
 
 extern char **environ;
 
-/* Thresholds from the bench test (docs/ms2/voice_bench.txt). "follow me" at 1e-20
- * fired on normal speech; 1e-10..1e-1 caught every real one with no false hits. */
+/* Thresholds from the bench test (docs/ms2/voice_bench.txt). With the worn wireless mic
+ * "follow me" needs 1e-15 to catch every real one (1e-5: 6/10); with the mic close to
+ * the mouth 1e-15 gave no false hits. 1e-20 fired on normal speech with a distant mic. */
 static const char CAPTURE_COMMAND[] =
     "set -o pipefail\n"
     "for tool in arecord ffmpeg pocketsphinx_continuous; do\n"
@@ -33,7 +34,7 @@ static const char CAPTURE_COMMAND[] =
     "-f s16le -ar 48000 -ac 1 -i pipe:0 "
     "-af highpass=f=80 -ar 16000 -ac 1 -f s16le pipe:1 |\n"
     "pocketsphinx_continuous -infile /dev/stdin -time yes -logfn \"$HOME/kws_board.log\" "
-    "-kws <(printf '%s\\n' 'follow me /1e-5/' 'stay /1e-10/' 'stop /1e-10/')\n";
+    "-kws <(printf '%s\\n' 'follow me /1e-15/' 'stay /1e-10/' 'stop /1e-10/')\n";
 
 static voice_io_t s_io;
 static module_thread_t s_thread;

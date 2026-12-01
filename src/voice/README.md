@@ -49,11 +49,13 @@ Details are in `docs/ms2/voice_bench.txt`.
   follow me each 10/10. With the motors running, stop was 9/10. There were
   no false "follow me" detections, and motor noise did not matter.
 - At about 1 m, "stop" was not heard at all, and no threshold fixes that
-  without many false stops. The mic therefore has to be worn by the person
-  (the plan is a wireless mic with a USB receiver).
-- `follow me` was changed from `/1e-20/` to `/1e-5/`. At 1e-20 it fired about
-  5 times a minute on normal speech; from 1e-10 to 1e-1 it caught every real
-  one with no false hits. `stay` and `stop` stay at `/1e-10/`.
+  without many false stops. The mic therefore has to be worn by the person.
+- Retest 2026-12-01 with the worn wireless mic (USB receiver, also card
+  `Device`) at 2-3 m: stop 10/10, stay 10/10. `follow me` needed `/1e-15/`
+  to catch 10/10 (it got 6/10 at `/1e-5/`), with no false "follow me" in
+  normal talk. `follow me` is now `/1e-15/` (it was `/1e-20/` at first, which
+  fired about 5 times a minute with the distant wired mic). `stay` and `stop`
+  stay at `/1e-10/`.
 - The confidence is 0.82 to 0.94 for real and false detections alike, so
   Behaviour's 0.5 minimum never filters anything.
 - An event arrives about 1.5 s after the word. Voice uses about 20% of one
