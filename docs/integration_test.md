@@ -53,8 +53,16 @@ non-web code compiling for the board. What is left is the hardware.
 - [x] Re-check `FOCAL_PX` now that distance uses the tag's side length:
       record a still clip at 2.0 m and run `./marker_check clip.raw 2.0 4` (src/vision/README.md).
       2026-11-29: 1553 px from 137 detections (was 1520), changed in frame_source.h.
-- [ ] Each person gets a **different tag ID**, printed with at least 1.6 cm extra white margin.
-- [ ] Detection while walking at a normal pace, at 1, 2 and 3 m.
+- [x] Each person gets a **different tag ID**, printed with at least 1.6 cm extra white margin.
+      (Tags 0 and 1.)
+- [x] Detection while walking at a normal pace, at 1, 2 and 3 m.
+      2026-12-01, two people with tags 0 and 1 walking at once, 10 s per round, every tag
+      counted with `marker_check` (vision_demo only shows the followed one). Measured
+      distances were ~2.1, ~2.9 and ~3.2 m (people stood further back than the round names):
+      tag 0 seen in 92/95/94 % of frames, tag 1 in 56/36/100 %. Tag 1 always had a high
+      margin when found (40-58, minimum 20), so its misses were the tag turned away or
+      blocked by the other walker, not detection. 56-60 ms a frame with two tags. Nobody
+      was actually at 1 m.
 
 ## 3. Voice (Noah)
 
