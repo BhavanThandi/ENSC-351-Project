@@ -176,15 +176,20 @@
 
 /* ---- TUNING: inner (balance) loop: tilt -> motor command --------------------- */
 
-#define ANGLE_KP 0.30f    /* motor command per degree of tilt error (full duty at ~3 deg) */
+/* Tuned on the assembled robot 2026-12-01 with `balance_demo 0 hold` (logs: bal_try*.log
+ * on the board). Sim values 0.30 / 0.005 / 20 balanced but buzzed with growing bursts;
+ * angle 0.20 / 0.003 with speed 10 / 3 holds within about +-0.1 deg (sd), wheels still
+ * ~40% of the time, a small rock or buzz from gearbox backlash and the deadband. Speed
+ * KI 2 was calmer but drifted 0.67 m in test_balance_sim (limit 0.5); KI 4 rocked more. */
+#define ANGLE_KP 0.20f    /* motor command per degree of tilt error (full duty at ~5 deg) */
 #define ANGLE_KI 0.000f   /* small or zero */
-#define ANGLE_KD 0.005f   /* motor command per deg/s of tilt rate (from the gyro) */
+#define ANGLE_KD 0.003f   /* motor command per deg/s of tilt rate (from the gyro) */
 #define ANGLE_I_LIMIT 0.2f
 
 /* ---- TUNING: outer (speed) loop: speed error -> target tilt ------------------- */
 
-#define SPEED_KP 20.0f       /* degrees of lean per m/s of speed error */
-#define SPEED_KI 2.0f        /* also absorbs the robot's balance-point offset */
+#define SPEED_KP 10.0f       /* degrees of lean per m/s of speed error */
+#define SPEED_KI 3.0f        /* also absorbs the robot's balance-point offset */
 #define SPEED_I_LIMIT 6.0f   /* deg */
 #define MAX_TARGET_TILT_DEG 8.0f
 #define SPEED_FILTER_ALPHA 0.3f /* low-pass on measured speed (0..1, higher = less smoothing) */
