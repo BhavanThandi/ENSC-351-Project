@@ -26,6 +26,7 @@ static uint64_t s_last_ns;
 int bhw_init(void)
 {
     robot_sim_params_t p = robot_sim_default_params();
+    p.imu_mount_deg = IMU_TILT_OFFSET_DEG; /* mounted like the real IMU */
     double start_tilt = 0.0;
     if (balance_drive_only_requested()) {
         p.stabilizer_deg = SIM_STABILIZER_DEG;

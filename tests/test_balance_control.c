@@ -151,9 +151,10 @@ static void test_controller_states(void)
     out = step(&c, 0.0f, &cmd, CMD_TIMEOUT_S + 0.1f);
     CHECK(out.state == BALANCE_DISABLED && !out.motors_on);
 
-    /* won't start from too far tilted */
-    balance_control_init(&c, 20.0f, NULL);
-    out = step(&c, 20.0f, &cmd, 0.0f);
+    /* won't start from too far tilted (past START_ANGLE_DEG, short of FALL_ANGLE_DEG) */
+    const float too_far = 0.5f * (START_ANGLE_DEG + FALL_ANGLE_DEG);
+    balance_control_init(&c, too_far, NULL);
+    out = step(&c, too_far, &cmd, 0.0f);
     CHECK(out.state == BALANCE_DISABLED && !out.motors_on);
 
     /* falls past the limit -> fallen, motors off */

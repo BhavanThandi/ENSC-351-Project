@@ -34,6 +34,8 @@ typedef struct {
     double imu_lag_s;         /* MPU6050 digital low-pass filter delay */
     double rolling_drag;      /* N per m/s */
     double imu_height_m;      /* IMU above the axle */
+    double imu_mount_deg;     /* IMU pitched forward on the body by this much; set it to
+                               * IMU_TILT_OFFSET_DEG so the offset cancels as on the robot */
     double gyro_bias_dps;
     double gyro_noise_dps;
     double accel_noise_g;

@@ -36,6 +36,7 @@ static void harness_init(harness_t *h, double tilt_deg)
 {
     memset(h, 0, sizeof(*h));
     robot_sim_params_t p = robot_sim_default_params();
+    p.imu_mount_deg = IMU_TILT_OFFSET_DEG; /* mounted like the real IMU */
     robot_sim_init(&h->sim, &p, tilt_deg);
 
     /* gyro calibration while the robot is held still */
