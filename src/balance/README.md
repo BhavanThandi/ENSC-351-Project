@@ -101,6 +101,5 @@ Pick the hardware with `-DBALANCE_HW=linux|sim` when configuring CMake (cross bu
 
 ## Known limits / next steps
 
-- `TODO(Bhavan)`s in `balance_config.h`: real pin numbers, deadband, encoder counts.
 - The encoders are decoded in a userspace thread (~7,000 edges/s per wheel at full speed). If counts go missing, use the AM67A's eQEP hardware counters instead.
 - Moving the loop to the R5F core (stretch goal): `balance_control.c` has no OS dependencies, so it can be compiled for the R5F as is; `balance.c` would become an RPMsg bridge forwarding `behaviour_to_balance_t` / `balance_to_behaviour_t`.

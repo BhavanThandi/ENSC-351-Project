@@ -13,7 +13,7 @@ non-web code compiling for the board. What is left is the hardware.
 
 - [ ] `sudo apt install libwebsockets-dev libjson-c-dev` on the board. Without these the full
       program can't run there (the board currently has neither).
-- [ ] On the VM, recopy the sysroot from the board (README, "Making the board sysroot"), then
+- [ ] On the VM, recopy the sysroot from the board ([building.md](building.md), "Making the sysroot"), then
       cross-build: `cmake -S . -B build-bby -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake && cmake --build build-bby`.
       Check `readelf -d build-bby/robot | grep NEEDED` lists `libwebsockets.so.19`.
       (Or build natively on the board: `cmake -S . -B build && cmake --build build -j4`. On the
