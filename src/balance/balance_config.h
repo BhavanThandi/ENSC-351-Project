@@ -75,10 +75,12 @@
 #define IMU_ACCEL_UP_AXIS 2      /* axis pointing up */
 
 /* Tilt reading when the robot is truly balanced (IMU not mounted perfectly level).
- * Measured 2026-11-30 after final assembly: held by hand at the balance point for 10 s,
- * accel-only tilt -1.38 deg on average (sd 0.48). Fine-tune while balancing: if it
- * keeps drifting forward, make this more positive. */
-#define IMU_TILT_OFFSET_DEG -1.4f
+ * 2026-11-30, held by hand at the balance point: -1.4. 2026-12-01 after fitting the
+ * foot, on a smooth floor: it drifted forward ~0.35 m, then held still while reporting
+ * -2.0 deg (the speed loop leaning it back), so the balance point is 2.0 further back.
+ * To fine-tune: let it settle, read the steady tilt in `balance_demo 0 hold`, and add it
+ * here (drifting forward = make this more negative). */
+#define IMU_TILT_OFFSET_DEG -3.4f
 
 /* ---- HARDWARE: motors (one DRV8871 per motor, A = IN1, B = IN2) --------------- */
 
@@ -205,7 +207,9 @@
 
 /* ---- TUNING: safety ----------------------------------------------------------- */
 
-#define FALL_ANGLE_DEG 45.0f     /* beyond this: fallen, motors off */
+/* 15 since 2026-12-01: the robot now has a foot that catches a forward tip at ~18 deg
+ * (resting tilt 17.9). At 45 it kept driving flat out while lying on the foot. */
+#define FALL_ANGLE_DEG 15.0f     /* beyond this: fallen, motors off */
 #define START_ANGLE_DEG 8.0f     /* only start balancing from closer to upright than this */
 #define RECOVER_TIME_S 0.5f      /* held upright this long after a fall -> balance again */
 #define CMD_TIMEOUT_S 0.25f      /* no command from Behaviour for this long -> motors off */

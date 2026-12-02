@@ -168,16 +168,19 @@ static void ideal_imu(const robot_sim_t *s, double v[6])
     double h = p->imu_height_m;
     double c = cos(s->theta), sn = sin(s->theta);
     double td2 = s->theta_dot * s->theta_dot;
+    /* the sensor's own axes are pitched by imu_mount_deg relative to the body */
+    double mount = p->imu_mount_deg * DEG_TO_RAD;
+    double cm = cos(s->theta + mount), sm = sin(s->theta + mount);
 
     /* acceleration of the IMU point in the world, plus gravity -> specific force */
     double ax = s->x_ddot + h * (s->theta_ddot * c - td2 * sn);
     double az = -h * (s->theta_ddot * sn + td2 * c);
     double fx = ax, fz = az + G;
 
-    /* rotate into the body frame (x forward, z up along the body) */
-    v[0] = (fx * c - fz * sn) / G;
+    /* rotate into the sensor frame (x forward, z up along the body, plus the mount) */
+    v[0] = (fx * cm - fz * sm) / G;
     v[1] = 0.0;
-    v[2] = (fx * sn + fz * c) / G;
+    v[2] = (fx * sm + fz * cm) / G;
     v[3] = 0.0;
     v[4] = s->theta_dot * RAD_TO_DEG + p->gyro_bias_dps;
     v[5] = s->yaw_rate * RAD_TO_DEG;
