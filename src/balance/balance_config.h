@@ -29,15 +29,16 @@
  *   1         3.3V    power             MPU6050 VCC, both encoder VCCs (NOT 5V)
  *   3         GPIO2   I2C1 SDA          MPU6050 SDA
  *   5         GPIO3   I2C1 SCL          MPU6050 SCL
- *  10         GPIO15  EHRPWM0_A         right DRV8871 IN1
- *   8         GPIO14  EHRPWM0_B         right DRV8871 IN2
- *  31         GPIO6   EHRPWM1_A         left DRV8871 IN1
- *  33         GPIO13  EHRPWM1_B         left DRV8871 IN2
- *  12         GPIO18  ECAP2 APWM        SG90 signal (servo powered from its own 5V)
+ *  10         GPIO15  EHRPWM0_A         left DRV8871 IN1   (since the 2026-11-30 re-wiring;
+ *   8         GPIO14  EHRPWM0_B         left DRV8871 IN2    direction fixed by MOTOR_*_SIGN)
+ *  31         GPIO6   EHRPWM1_A         right DRV8871 IN1
+ *  33         GPIO13  EHRPWM1_B         right DRV8871 IN2
+ *  12         GPIO18  ECAP2 APWM        SG90 camera tilt servo (dropped: camera mounted fixed)
  *  16         GPIO23  input             right encoder A
  *  18         GPIO24  input             right encoder B
  *  37         GPIO26  input             left encoder A
  *  13         GPIO27  input             left encoder B
+ *  (reserved, not used by the final robot: an MCP3208 ADC on SPI0)
  *  23         GPIO11  SPI0 SCLK         MCP3208 CLK  (/dev/spidev0.0)
  *  19         GPIO10  SPI0 MOSI         MCP3208 DIN
  *  21         GPIO9   SPI0 MISO         MCP3208 DOUT

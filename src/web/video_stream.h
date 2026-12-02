@@ -2,7 +2,7 @@
  * video_stream.h - reads the camera's MJPEG stream from GStreamer.
  *
  * Connects as a TCP client to the `multipartmux ! tcpserversink` pipeline
- * described in the README (default 127.0.0.1:5000), keeps the newest JPEG, and
+ * described in docs/building.md (default 127.0.0.1:5000), keeps the newest JPEG, and
  * reconnects by itself when the connection drops or the pipeline isn't up yet.
  *
  * Host and port can be changed with the WEB_STREAM_HOST / WEB_STREAM_PORT

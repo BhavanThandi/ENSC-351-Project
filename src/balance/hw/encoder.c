@@ -53,8 +53,8 @@ static int request_lines(wheel_t *w, const encoder_pins_t *pins, const char *nam
     req.offsets[1] = pins->line_b;
     req.num_lines = 2;
     snprintf(req.consumer, sizeof(req.consumer), "%s", name);
-    // TODO(Bhavan): add GPIO_V2_LINE_FLAG_BIAS_PULL_UP if the encoder outputs are open-collector
-    //               without pull-ups on the motor board.
+    /* No bias flag: the robot's Hall encoders work without one. Add
+     * GPIO_V2_LINE_FLAG_BIAS_PULL_UP for open-collector encoders without them. */
     req.config.flags = GPIO_V2_LINE_FLAG_INPUT | GPIO_V2_LINE_FLAG_EDGE_RISING |
                        GPIO_V2_LINE_FLAG_EDGE_FALLING;
     req.event_buffer_size = 1024; /* the kernel's maximum: ~70 ms of edges at full speed */

@@ -128,7 +128,7 @@ Published at a fixed 50 Hz with the latest state even when nothing changes (a he
 
 One WebSocket (`/ws`, protocol `robot-protocol`) on port 8080. The robot pushes `boxes`, `status` and camera frames; the browser sends `auth`, `settings` (also every 500 ms as the heartbeat, once unlocked) and `click`.
 
-**Who may control the robot:** anyone can connect and watch, and anyone can send `STOP`. The browser must send the control token with `auth` before the robot obeys `settings` (other than STOP) or `click`, and only an unlocked browser counts for the heartbeat and for the "stop when the last controlling browser leaves" rule. See the README ("Security").
+**Who may control the robot:** anyone can connect and watch, and anyone can send `STOP`. The browser must send the control token with `auth` before the robot obeys `settings` (other than STOP) or `click`, and only an unlocked browser counts for the heartbeat and for the "stop when the last controlling browser leaves" rule. See [building.md](building.md#webpage-security).
 
 ```json
 { "type": "boxes", "frame": 1234, "target_id": 1,
