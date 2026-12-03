@@ -11,7 +11,8 @@ The parts, how they are wired to the BeagleY-AI, and the constants measured on t
 | **2x DC gear motor with Hall quadrature encoder** (330 rpm no-load, 11 pulses per motor turn, ~1:32.6 gearbox) | Drive and balance; wheel speed and distance | Motor: DRV8871. Encoder: 2 GPIO inputs each |
 | **2x 65 mm wheels** | | |
 | **2x TI DRV8871 motor driver** (one per motor) | H-bridge, two PWM inputs (IN1, IN2) | ePWM0 / ePWM1 |
-| **3S LiPo battery** | Motor power through the DRV8871s, and the board's supply | |
+| **3S LiPo battery** (11.1 V, 2200 mAh, XT60) | Motor power through the DRV8871s, and the board's supply | Through a power switch and a 15 A fuse |
+| **12 V socket with a USB-C car charger** | 5 V for the board from the battery | BeagleY-AI USB-C |
 | **IMX219 camera** (Raspberry Pi Camera v2 sensor) | 1080p frames for AprilTag detection and the web video | CSI0 |
 | **Wireless lavalier microphone with USB receiver** | Voice commands, worn by the user | USB (ALSA card `Device`) |
 | **ASUS USB-BT600 Bluetooth dongle** | The board's built-in Bluetooth doesn't work on this image | USB |
@@ -23,32 +24,9 @@ The camera tilt servo (SG90 on eCAP2) in the original design was dropped: the ca
 
 ## Wiring
 
-```mermaid
-flowchart LR
-    BAT["3S LiPo"]
-    REG["5 V supply"]
-    BBY["BeagleY-AI"]
-    IMU["MPU6050 IMU"]
-    DL["DRV8871<br/>left"]
-    DR["DRV8871<br/>right"]
-    ML(("Left<br/>motor"))
-    MR(("Right<br/>motor"))
-    EL["Left encoder"]
-    ER["Right encoder"]
-    CAM["IMX219 camera"]
-    USB["USB: mic receiver,<br/>Bluetooth dongle"]
+![Wiring schematic](images/wiring.svg)
 
-    BAT -->|VM| DL
-    BAT -->|VM| DR
-    BAT --> REG -->|5 V| BBY
-    BBY -->|"I2C1 SDA/SCL (pins 3, 5)"| IMU
-    BBY -->|"ePWM0 A/B (pins 10, 8)"| DL --> ML
-    BBY -->|"ePWM1 A/B (pins 31, 33)"| DR --> MR
-    EL -->|"GPIO26, GPIO27 (pins 37, 13)"| BBY
-    ER -->|"GPIO23, GPIO24 (pins 16, 18)"| BBY
-    CAM -->|CSI0| BBY
-    USB --- BBY
-```
+The battery goes through a power switch and a 15 A fuse. Its positive (+VBAT) feeds both DRV8871s directly, and a 12 V socket with a USB-C car charger turns it into 5 V for the board. Signal wires, 3.3 V and ground go through a breadboard; battery and motor current go straight to the screw terminals.
 
 All grounds are common: the board, both DRV8871s, the IMU, the encoders and the **battery negative**. The IMU and both encoders are powered from the board's **3.3 V** (pin 1), not 5 V, so their outputs are safe for the 3.3 V GPIOs.
 
