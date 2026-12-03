@@ -171,9 +171,9 @@ prototypes/           early standalone tracker experiment
 
 | Area | Team member |
 |---|---|
-| Balance, motors, chassis and wiring; integration | Bhavan |
+| Balance, motors, wiring and power; team lead and integration | Bhavan |
 | Vision | Ishaan |
-| Behaviour, safety and the Bluetooth controller | Albert |
+| Behaviour, safety, the Bluetooth controller, and the chassis | Albert |
 | Web and streaming, click-to-switch | Joban |
 | Re-identification and voice commands | Noah |
 

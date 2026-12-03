@@ -18,7 +18,7 @@ The parts of HUSS, how they are wired to the BeagleY-AI, and the constants measu
 | **ASUS USB-BT600 Bluetooth dongle** | The board's built-in Bluetooth doesn't work on this image | USB |
 | **Sony DualSense (PS5) controller** | Manual driving, kill and re-arm | Bluetooth (through the dongle) |
 | **Printed AprilTags** (tag36h11, 12.7 cm black square) | Worn on the chest by the person to follow: [docs/tags/](tags/) | |
-| Case with a front **foot** | Catches a forward tip at about 18°; Balance treats anything past 15° as a fall and turns the motors off | |
+| Wooden case (screwed together, magnetic removable door) with a front **foot** | Catches a forward tip at about 18°; Balance treats anything past 15° as a fall and turns the motors off | |
 
 The camera tilt servo (SG90 on eCAP2) in the original design was dropped: the camera is mounted fixed at chest height. An MCP3208 ADC on SPI0 was reserved in the pin plan but is not used.
 
