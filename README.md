@@ -96,7 +96,9 @@ More detail, including the tuning procedure: [src/balance/README.md](src/balance
 
 ## Hardware
 
-BeagleY-AI, MPU6050-type IMU, two DC gear motors with Hall encoders, two DRV8871 drivers, a 3S LiPo, an IMX219 camera, a wireless USB microphone, and a PS5 controller over a USB Bluetooth dongle. The parts list, wiring diagram, header pin table, device tree overlays and measured constants are in **[docs/hardware.md](docs/hardware.md)**.
+BeagleY-AI, MPU6050-type IMU, two DC gear motors with Hall encoders, two DRV8871 drivers, a 3S LiPo, an IMX219 camera, a wireless USB microphone, and a PS5 controller over a USB Bluetooth dongle. The parts list, header pin table, device tree overlays and measured constants are in **[docs/hardware.md](docs/hardware.md)**.
+
+![Wiring schematic](docs/images/wiring.svg)
 
 | Interface | Used for |
 |---|---|
