@@ -1,6 +1,6 @@
-# Hardware
+# HUSS hardware
 
-The parts, how they are wired to the BeagleY-AI, and the constants measured on the finished robot. The authoritative pin map is the comment block and defines at the top of [`src/balance/balance_config.h`](../src/balance/balance_config.h).
+The parts of HUSS, how they are wired to the BeagleY-AI, and the constants measured on the finished robot. The authoritative pin map is the comment block and defines at the top of [`src/balance/balance_config.h`](../src/balance/balance_config.h).
 
 ## Parts
 

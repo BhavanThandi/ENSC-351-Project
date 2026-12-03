@@ -1,6 +1,6 @@
-# Building, deploying and developing
+# Building, deploying and developing HUSS
 
-Everything needed to build the robot software, put it on a BeagleY-AI and work on it without the robot. For what the robot is and how it works, see the [main README](../README.md).
+Everything needed to build the HUSS software, put it on a BeagleY-AI and work on it without the robot. For what the robot is and how it works, see the [main README](../README.md).
 
 - [Requirements](#requirements)
 - [Host build (PC, simulated robot)](#host-build-pc-simulated-robot)

@@ -1,10 +1,10 @@
-# Self-Balancing Person-Following Robot
+# HUSS: Human-following Upright Self-balancing System
 
-A two-wheeled, self-balancing robot that follows a person around, built on a **BeagleY-AI** in C for **ENSC 351 (Embedded and Real-Time System Software)** at Simon Fraser University, Fall 2026.
+**HUSS** is a two-wheeled, self-balancing robot that follows a person around, built on a **BeagleY-AI** in C for **ENSC 351 (Embedded and Real-Time System Software)** at Simon Fraser University, Fall 2026.
 
-The robot balances on two wheels with a 200 Hz cascaded PID loop, finds the person wearing a printed AprilTag in its camera, and follows them at a set distance. It also searches for them when they walk out of view. A webpage served by the robot shows the live video with detection boxes and lets you click a different person to follow. A PS5 controller and voice commands ("follow me", "stay", "stop") give manual and hands-free control. Everything runs on the board under Linux with a PREEMPT_RT kernel, as one multi-threaded C program started and supervised by systemd.
+It balances on two wheels with a 200 Hz cascaded PID loop, finds the person wearing a printed AprilTag in its camera, and follows them at a set distance. It also searches for them when they walk out of view. A webpage served by the robot shows the live video with detection boxes and lets you click a different person to follow. A PS5 controller and voice commands ("follow me", "stay", "stop") give manual and hands-free control. Everything runs on the board under Linux with a PREEMPT_RT kernel, as one multi-threaded C program started and supervised by systemd.
 
-<!-- Add a photo or GIF of the robot here, e.g.  ![The robot](docs/images/robot.jpg) -->
+<!-- Demo video goes here -->
 
 ## Features
 
